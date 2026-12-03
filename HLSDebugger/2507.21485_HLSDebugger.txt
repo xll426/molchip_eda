@@ -1,0 +1,664 @@
+                                            HLSDebugger: Identification and Correction of Logic Bugs
+                                                     in HLS Code with LLM Solutions
+                                                                                         Jing Wang, Shang Liu, Yao Lu, Zhiyao Xie∗
+                                                                                       Hong Kong University of Science and Technology
+                                                                                   {jwangjw, sliudx, yludf}@connect.ust.hk, eezhiyao@ust.hk
+
+
+                                            Abstract—High-level synthesis (HLS) accelerates hardware design           Buggy HLS Code               Prompt                                       Identification
+                                                                                                                                                                                   LLMs
+                                         by enabling the automatic translation of high-level descriptions into         int Count10 (int n) {       Given the following                          The wrong part of the code
+                                                                                                                       int m;                      buggy code, tell which                       is: int m;
+                                         efficient hardware implementations. However, debugging HLS code is                                        part of the code is wrong,                   Correction
+                                                                                                                       for(int i=0;i<10;++i)
+                                         a challenging and labor-intensive task, especially for novice circuit          m +=n;                     and tell the right code                      The right code snippet is:
+                                         designers or software engineers without sufficient hardware domain            return m;}                  snippet                                      int m=0;
+                                         knowledge. The recent emergence of Large Language Models (LLMs) is
+                                         promising in automating the HLS debugging process. Despite the great        (a) Traditional LLM-based solutions for debugging tasks generate bug identi-
+arXiv:2507.21485v1 [cs.SE] 29 Jul 2025
+
+
+
+
+                                         potential, three key challenges persist when applying LLMs to HLS logic     fication and correction sequentially in the output text.
+                                         debugging: 1) High-quality circuit data for training LLMs is scarce,
+                                         posing a significant challenge. 2) Debugging logic bugs in hardware is       Buggy HLS Code
+                                                                                                                                               HLSDebugger                                       Bug Type Prediction
+                                                                                                                                                                                   Prediction
+                                         inherently more complex than identifying software bugs with existing          int Count10 (int n) {    HLS Encoder                          Head
+                                                                                                                                                                                                 'INIT': Read of uninitialized
+                                                                                                                                                                  Code Context                   variable
+                                         golden test cases. 3) The absence of reliable test cases requires multi-      int m;                                     Representation
+                                                                                                                       for(int i=0;i<10;++i)                                                     Bug Location Prediction
+                                         tasking solutions, performing both bug identification and correction. In       m +=n;
+                                                                                                                                                                                   Prediction     int Count10 (int n) {
+                                         this work, we propose a customized solution named HLSDebugger1 , to           return m;                Additional        HLS Decoder
+                                                                                                                                                                                     Head         int m; ……
+
+                                         address the challenges. HLSDebugger first generates and releases a large      }                        Information                                      Buggy Part Correction
+                                                                                                                                                From tools                                       int m = 0;
+                                         labeled dataset with 300K data samples, targeting HLS logic bugs. The
+                                         HLSDebugger model adopts an encoder-decoder structure, performing
+                                                                                                                     (b) Our customized bug identification solution, HLSDebugger, directly gener-
+                                         bug location identification, bug type prediction, and bug correction with
+                                                                                                                     ates bug location and provides bug corrections without requiring a carefully
+                                         the same model. HLSDebugger significantly outperforms advanced LLMs
+                                                                                                                     crafted prompt. The HLSDebugger can also utilize information (e.g, Bug
+                                         like GPT-4 in bug identification and by more than 3× in bug correction.
+                                                                                                                     Location Indication) from HLS tools to assist the bug correction process.
+                                         It makes a substantial advancement in the exploration of automated
+                                         debugging of HLS code.                                                      Fig. 1: Comparison between traditional LLM solutions on debugging
+                                            Index Terms—high-level synthesis, functional verification, bug identi-
+                                         fication, large language model
+                                                                                                                     tasks and our customized debugging structure on HLS code. Our
+                                                                                                                     solution in (b) is faster, more accurate, and offers improved perfor-
+                                                                                                                     mance robustness.
+                                                                   I. I NTRODUCTION
+                                            High-Level Synthesis (HLS) has revolutionized the hardware de-           caused a long-lasting barrier to circuit data availability. As a result,
+                                         sign process by allowing designers to define hardware functionality         collecting sufficient designs in HLS code format is exceptionally
+                                         using high-level programming languages, such as C++ or SystemC.             difficult, thus preventing the training of LLM solutions for HLS
+                                         Such a high-level abstraction of circuits accelerates the design pro-       debugging. The work of [1] introduces a benchmark for LLM-
+                                         cess and thus enables rapid prototyping and agile development of            based identification of logic bugs in HLS. Targeting the data scarcity
+                                         hardware. However, as with any development process, debugging is            challenge, in this work, we generate and release a 25× larger-scale
+                                         a critical component, which is labor-intensive and requires knowledge       dataset with around 300K samples to support LLM training. This is
+                                         in both software and hardware domains. In real-world situations,            a labeled dataset that supports supervised fine-tuning of LLMs, with
+                                         many pre-silicon logic bugs will be inadvertently introduced by             each data sample including buggy code, corrected code, and detailed
+                                         hardware designers when crafting the HLS version of a design. Such          bug information.
+                                         logic bugs can elude HLS and static analysis tools (e.g., Infer) [1],          Challenge 2. Debugging Logic Bugs. Many prior works on hard-
+                                         causing unintended functionalities.                                         ware and software debugging [2], [5], [6], [8], [9] focused on syntax
+                                            In recent years, the emergence of Large Language Models                  bugs, which are easier to detect and correct based on corresponding
+                                         (LLMs) has provided unprecedented opportunities for automating              compilers. However, logic bugs, where the code functionality diverges
+                                         code debugging tasks. Despite extensive debugging explorations in           from the desired behavior, are much more challenging to handle.
+                                         the software domain [2]–[7], LLM solutions are almost unexplored            Compilers are not guaranteed to detect most logic bugs, necessitating
+                                         in HLS, one of the most widely adopted agile design methodologies           more sophisticated functionality-aware methods to capture logic bug
+                                         in the hardware domain. We believe LLM-assisted HLS debugging               information. In this work, we target 8 types of known logic bugs that
+                                         will help further boost the hardware design efficiency and narrow           commonly exist in problematic HLS code, as suggested in the work
+                                         the productivity gap between software and hardware domains.                 of [1]. Their detailed information will be listed in Section V-A.
+                                         Targeting LLM-assisted HLS debugging, particularly for logic bug               In the HLS domain, crafting reliable test cases for every HLS
+                                         identification and correction, we have identified three key challenges      code sample has been labor-intensive, requiring significant domain
+                                         that need to be addressed.                                                  expertise. The growing complexity of modern hardware makes hand-
+                                            Challenge 1. Circuit Data Scarcity. The proprietary nature of            crafting enough test cases increasingly challenging, especially at such
+                                         circuit data and its intrinsic value in the semiconductor industry have     an early design stage. In this work, we focus on logic bugs of HLS
+                                                                                                                     code, without assuming any additional input such as test cases. As
+                                         ∗ Corresponding Author.                                                     a result, both the identification and correction of bugs by LLMs are
+                                         1 Open-sourced at https://github.com/hkust-zhiyao/HLSDebugger               required, as we will introduce in the next subsection.
+                                         Logic    New Training         New           Not Require                    Multi-task
+             Works           Domain
+                                         Error      Dataset            Model         Test Cases     Bug Location    Bug Correction    Bug Info
+           RTLFixer [8]                                                                                                   !
+         HDLdebugger [9]       RTL                Closed-source    Closed-source                                          !              !
+         LLM4SecHW [10]                   !       Closed-source    Closed-source          !              !                !              !
+           FixAgent [4]                   !                                               !              !                !              !
+             D4C [5]                      !                                                                               !
+           AgentFL [3]       Software     !                                                              !
+           ChatDBG [6]                    !                                                                               !              !
+            CREF [2]                      !                                                                               !              !
+             LDB [7]                      !                                                                               !              !
+
+          HLSDebugger          HLS        !       Open-source       Open-source           !              !                !              !
+
+               TABLE I: Comparison between HLSDebugger and related LLM-based debugging works, all in other domains.
+
+   Challenge 3. Multi-Tasking in HLS Debugging. Debugging HLS                  bug correction loss to train both the encoder and decoder parts of
+code without additional information (e.g., without test cases) typically       HLSDebugger simultaneously.
+requires a locate-then-correct process, making this process inherently           Our contributions in HLSDebugger can be summarized as follows.
+multi-tasking. But this two-step process is challenging and can lead to          • To the best of our knowledge, HLSDebugger provides the first
+error accumulation [5]. For example, when asked to identify the bug                fine-tuned LLM solution for both identification and correction
+in the given code in the first step, traditional generative LLMs might             of logic bugs in HLS code.
+wrongly produce an unrelated code snippet that is actually not even              • We generated and released an open-source, high-quality dataset
+found in the original code. Such mistakes will make correcting bugs                for HLS debugging. Our dataset demonstrates effectiveness in
+in the second step impossible. In addition, the traditional generative             improving existing open-sourced LLMs to outperform GPT-4 by
+objective of LLMs (i.e., making generated output exactly match the                 more than 2× in bug correction.
+label) is not sufficient for such multi-tasking debugging tasks.                 • We proposed a customized encoder-decoder structure for HLS
+   In this paper, we propose a new solution named HLSDebug-                        logic bug identification and correction. After fine-tuned with our
+ger, which tackles the aforementioned challenges. To the best of                   dataset, it significantly outperforms the commercial GPT-4 by
+our knowledge, HLSDebugger is the first fine-tuned LLM solution                    more than 3× in bug correction.
+performing both the identification and correction of logic bugs in               • We meticulously designed a customized training scheme for
+HLS code. HLSDebugger first generates and releases a large labeled                 the encoder-decoder structure. This training scheme enables
+dataset targeting HLS logic bugs. The HLSDebugger model adopts                     HLSDebugger’s multi-tasking debugging process.
+an encoder-decoder structure, performing bug location identification,
+bug type prediction, and bug correction with the same model.                                           II. R ELATED W ORK
+   Dataset Generation. We first address the circuit data gap by                  We introduce related LLM for debugging solutions, covering
+generating a large open-source dataset to train customized open-               software, RTL, and HLS in Section II-A, II-B, and II-C, respectively.
+source LLMs on HLS debugging tasks. This data set contains around              Table I summarizes these related debugging works.
+300K data samples2 (each buggy sample will be used as a training
+sample), which is approximately 25 times the size in [1]. It is also           A. LLMs for Software Debugging
+more than ten times larger than representative open-source hardware               In the software domain, benchmarks such as QuixBugs [13] and
+code datasets [11], [12] for other LLM-assisted hardware design                CodeFlows [14] have been proposed for assessing model debugging
+tasks (e.g., RTL code generation). We generate the dataset by first            capabilities. Most software debugging works [2], [5]–[7] do not
+collecting unlabeled data with mostly correct code, then subsequently          undertake explicit bug location identification tasks. Instead, they
+inserting common bugs to generate corresponding buggy code.                    assume test cases (e.g., unit tests) are available for each potentially
+   Encoder-Decoder Debugging Structure. To better adapt the LLM                buggy software code. As a result, they can directly utilize the
+structure for this multi-tasking debugging application, we propose to          information from test cases as known bug indicators to guide bug
+utilize the encoder-decoder LLM structure with a customized loss               correction. For similar reasons, most software debugging works do
+function. As Figure 1(b) summarizes, the LLM encoder performs bug              not strictly distinguish logic and syntax bugs.
+identification, both pinpointing bug location within the original code            In this work, we focus on a more challenging scenario where the
+context and predicting the bug type. The decoder then incorporates             logic bugs can not be identified directly by the compiler, and no
+the intermediate representation from the encoder to generate the bug           test cases are provided [1]. LLMs are tasked with identifying and
+correction. Experiments demonstrate that integrating bug location              correcting bugs at the same time.
+identification and correction in a unified encoder-decoder structure           B. LLMs for RTL Debugging
+boosts the model performance in both tasks.
+                                                                                 In the hardware domain, most works focus on RTL instead of
+   Debugger Training Scheme. Furthermore, we propose a new
+                                                                               HLS code. The works of [8]–[10], [15], [16] target debugging
+explicit training scheme for the customized encoder-decoder struc-
+                                                                               of RTL. Works [8], [9] build robust databases to support LLM
+ture. This training scheme combines both bug identification loss and
+                                                                               debugging using RAG, which needs error information from test
+2 Each
+                                                                               cases. LM4SecHW [10] created a dataset from GitHub for fine-
+       data sample consists of a training instance containing a buggy code
+ sample that begins with a module definition and concludes with the ”end
+                                                                               tuning LLMs by gathering commit information tagged with ‘bug’
+ module” keyword, accompanied by corresponding bug indication and cor-         and ‘enhancement’ from open-source hardware repositories. This
+ rection labels.                                                               dataset enhances LLM’s capabilities in identifying and correcting
+                                 Unsupervised dataset collection
+                                                                                                                                           Bug Identification
+                Code in Test Benchmark   Remove Similar Designs      Functional Level Code   Function     Bug Insertion        Debugging
+                                                                                             Analysis     Procedure            Strategy    Correction Data
+
+
+
+                Crawled Raw Code Base          Filter Extractor     ChatGPT-3.5                         Multi-Step Prompting
+                                                                                              Supervised dataset collection
+
+Fig. 2: Our proposed dataset generation flow in HLSDebugger. It consists of two parts: 1) unsupervised dataset collection and 2) supervised
+bug dataset generation. The second supervised dataset generation process consists of three sub-steps: 1 Function analysis, 2 Bug insertion
+procedure, 3 Debugging strategy analysis.
+
+function-related bugs, flaws, or possible improvements. However,                                            IV. M ETHODOLOGY
+such “version-control” data from GitHub does not ensure that a
+                                                                                This Section consists of three sub-sections corresponding to our
+subsequent commit actually corrects bugs in prior code.
+                                                                             major contributions: 1) Dataset generation; 2) Encoder-decoder struc-
+  In our work, we are facing a more challenging scenario where
+                                                                             ture; 3) Encoder-decoder training scheme.
+the location of the bug is not available. We compared different
+LLMs in HLS debugging without providing location information and             A. Dataset Generation
+observed a significant drop in debugging performance. To address this
+                                                                                To address the data scarcity problem for fine-tuning LLMs on
+challenge, we propose the HLSDebugger that simultaneously tackles
+                                                                             HLS debugging, we proposed a dataset generation procedure and
+both the location problem and the bug-fixing problem.
+                                                                             generated a large labeled dataset with approximately 300K data
+C. LLM for HLS Debugging & Generation                                        samples. This supervised dataset includes buggy HLS code sample
+   Compared to RTL and software development, there is a lack of              Cbuggy and detailed bug labels. The bug label provides information
+mature debugging tools and methodologies tailored for HLS. HLS               for both bug identification and correction: buggy snippet sbuggy , its
+operates at a higher level of abstraction, which can hide details that       bug type T , and corresponding correct code snippet scorrect .
+are crucial for hardware design but are not immediately visible in the          As Figure 2 shows, the dataset generation process consists of two
+source code, making it harder to pinpoint issues related to hardware         main parts: 1) Unsupervised dataset collection; and 2) Supervised
+implementation. Even though there are works like C2HLSC [17] to              bug dataset generation. We first collected an unsupervised dataset
+explore HLS tasks related to code generation, LLMs’ solution on              with correct HLS code from GitHub and GPT-3.5 [19] generations.
+HLS debugging tasks remains untouched.                                       Based on this initial unlabeled dataset, we generate the supervised bug
+   Wan et al. [1] introduced an HLS dataset with around 12K                  dataset by inserting bugs to the original code through the CoT process
+data samples. This dataset is more appropriate for benchmarking              by GPT-3.5 [19]. As introduced, the final supervised dataset provides
+various LLM solutions in HLS code debugging. This work does not              buggy code Cbuggy , correct code Ccorrect , and bug information for
+contribute new models for HLS debugging. HLSPilot [18] targets               each data sample.
+HLS generation tasks, emphasizing performance bottlenecks and co-               Unsupervised Dataset Collection. First, we crawled a substantial
+design for CPU and FPGA. It prompts GPT to create a framework                number of HLS codes from GitHub3 , and then we applied a filtering
+but does not offer open-source models.                                       mechanism to remove noisy notation and markdown files. These
+                                                                             crawled data constitute the initial unsupervised dataset with around
+                    III. P ROBLEM F ORMULATION                               30K code samples4 . To further augment the dataset, we converted
+   We first formulate the HLS debugging problem. Given a potentially         many RTL codes from another RTL dataset proposed by [11] into
+buggy code sample Cbuggy as input, we denote the actual bug (i.e.,           HLS codes using GPT-3.5 [19]5 . In this augmentation step, we further
+buggy snippet) in the input code sample as sbuggy , with sbuggy ⊆            generated around 10K additional code samples. We subsequently
+Cbuggy . This debugging process includes two tasks: 1) identify the bug      prompted GPT-3.5 [19] to refine the potential flaws or errors in both
+snippet sbuggy in the code sample Cbuggy ; 2) generate a corrected code      crawled and augmented code samples (Each code sample is denoted
+sample Ccorrect . The expected outputs for each task during debugging        as Ccorrect ).
+are described below.                                                            Supervised Bug Dataset Generation. Based on the collected
+   • Bug Identification. Assume there are altogether N tokens in             unsupervised dataset from the first step, we perform bug insertion
+     the given code sample Cbuggy . The label of bug identification          to build our desired supervised dataset for fine-tuning LLMs. This
+     can be represented as a binary list {I1 , I2 , ..., IN }, where each    bug insertion process begins by pinpointing potential bugs that can
+     Ii is a binary indicator denoting whether the ith token of Cbuggy       be inserted into each original correct code sample Ccorrect . After the
+     is part of the buggy snippet sbuggy . This can also be expressed        analysis, we create various buggy code samples Cbuggy by substituting
+     as sbuggy = {Cbuggy [Ii ] | Ii == 1}.                                   originally correct snippet scorrect in Ccorrect with buggy snippet sbuggy .
+   • Bug Correction. After identifying the buggy tokens, the LLM                As introduced, this supervised dataset will include buggy HLS code
+     needs to generate the corrected code sample by replacing the            and detailed bug labels. We prompt the GPT-3.5 [19] model with
+     buggy snippet sbuggy in input code sample Cbuggy . The correct
+                                                                             3 The  GitHub projects are collected under the HLS Topic (https://github.com/
+     code sample is denoted as Ccorrect . We denote the corresponding
+                                                                               topics/hls with around 100 projects.)
+     corrected bug snippet as scorrect , such that scorrect ⊆ Ccorrect .     4 We split the crawled context into individual code samples, each starting with
+Our goal is to develop an LLM solution, denoted as LLM , to                    an “module” and ending with an “end module” keyword.
+                                                                             5 This augment process is mainly intended to provide a larger code context for
+maximize the accuracy of the process below:
+                                                                               training open-source LLMs, thus functional matching between the original
+              LLM (Cbuggy ) → {I1 , I2 , ..., IN }, Ccorrect                   RTL code and converted HLS codes is not strictly enforced.
+       Function Analysis                                                                                      [CLS]        HLS Encoder     [CLS]           MLP         Bug Type Prediction
+
+      Input                                            Output
+                                                                                                                                                                                                   Label
+
+
+
+
+                                                                                                                …
+
+
+
+
+                                                                                                                                            …
+      Please review the provided code and              Function Indication:
+      provide an explanation of the function.
+                                                                                                                                                           MLP          Token Prediction           Loss
+ 𝑝!                                                    This code defines a function called "ceil" that
+      Format the output as follows:             𝑓!     takes two integer arguments "val" and "f".                           Inference process
+      {'function_indication': {explanation}}           The function returns the smallest integer                                                                  Token Loss
+      Code:                                            value greater than or equal to "val…                                  Training process
+      {original_code_snippet} [𝐶"#$$%"& ]                                                                                                                                                      Bug Label
+                                                                                                              Tokenizer                            Word Label            Token Label
+
+           Bug Insertion Procedure
+                                                   Output                                                     Buggy HLS Code                           Bug Annotation
+       Input
+                                                                                                                                                       Bug Snippet:
+      Given the code and function indication                                                                  void kStreamWriteMultiByteSize( …)       #pragma HLS array_partition dim=2
+      below, please identify suitable bug types to Bug_type: [𝑏& ]              Bug_type:
+                                                                                                              {…                                       Bug Information:
+      be inserted into the function …               INIT                        SHFT
+                                                                                                              #pragma HLS array_partition dim=2        DID:Dim incorrect dimension for the pragma '#pragma
+𝑝'    # Bug List                                    'original_code_snippet':    'original_code_snippet':
+                                                                                                              …                                        HLS array_partition'
+      'OOB': Out-of-bounds array access             int m = s.y; [𝑆"#$$%"& ]    return (m<<16) | s.x;
+      'INIT': Read of uninitialized variable        'wrong_code_snippet':       'wrong_code_snippet':
+      'SHFT': Bit shift by an out-of-bounds         int m;     [𝑆'())* ]        return (m<<32) | s.x;
+      amount…                                                                                               Fig. 4: The inference and training schematic for HLS Encoder. Given
+                                                                                                            the tokenized HLS buggy code, we begin by concatenating the [CLS]
+          Debugging Strategy Analysis
+                                                        Output                                              token at the beginning. The [CLS] token represents the code context,
+      Input                                             Bug Analysis [𝑏+ ]                                  which will later be used by the MLP head to predict the bug type.
+      Given the following code, right code snippet      The wrong code snippet initializes an integer
+      and corresponding wrong code snippet, please      variable called 'result' but never assigns any
+𝑝"    provide an analysis of the wrong code snippet.    value to it, …
+      And provide the debugging strategy to fix the     Debugging Strategy [𝑜, ]
+      wrong code snippet given the right code           Replace 'result' with 'val' in the calculation to     Figure 3 (c) shows the step 3 named the debugging strategy
+      snippet……                                         ensure that the correct input ……
+                                                                                                            analysis. We further create a small dataset, including bug analysis
+                                                                                                            ba and debugging strategy os . For the generation, we combine the
+Fig. 3: Our supervised dataset creation process involves three steps:
+                                                                                                            specific prompt pc , buggy code snippet sbuggy , which pinpoints the
+(a) Function analysis: LLM reviews and refines code to generate
+                                                                                                            exact bug, and the corresponding correct code snippet scorrect .
+functionality indication fi . (b) Bug insertion procedure: LLM
+selects and inserts bugs based on a provided list and function                                                                  ba , os = G3 (pc ||Cbuggy ||scorrect ||sbuggy )
+indication, generating a dataset for bug identification and correction.
+(c) Debugging strategy analysis: A subset of data is used to                                                   The bug analysis os explains the cause of the bug in the buggy
+generate bug analysis and debugging strategies, enhancing LLM’s                                             snippet sbuggy , indicating its difference from the correct functionality.
+bug correction capabilities.                                                                                The debugging strategy os provides modification suggestions based
+                                                                                                            on the bug analysis ba and the buggy sample Cbuggy and correct
+                                                                                                            sample Ccorrect .
+CoT to generate the supervised bug dataset through three sub-steps:                                            The final supervised dataset includes both the main dataset
+1) function analysis; 2) bug insertion procedure; and 3) debugging                                          {scorrect , sbuggy , bt } from step 2 and additional debugging strategy
+strategy analysis. Each generation step takes the output of its previous                                    information from {ba , os } step 3, as formulated below.
+step as its input.                                                                                                    {scorrect , sbuggy , bt }, {ba , os } = G3 | G2 | G3 (pi ||Ccorrect )          (1)
+   Figure 3 (a) shows the step 1 named function analysis. We first
+design an instruction prompt pi and concatenate the correct code
+sample Ccorrect after it. We then feed the content (pi ||Ccorrect ) into the                                B. Encoder-Decoder Structure of HLSDebugger
+GPT-3.5 [19], which we denote as G1 . G1 is instructed to generate                                             In this section, we introduce the encoder-decoder structure of
+the function indication fi :                                                                                HLSDebugger, illustrated in Figure 1(b). Our preliminary studies
+                                   fi = G1 (pi ||Ccorrect )                                                 indicate that large language models (LLMs) frequently misidentify
+                                                                                                            buggy code locations, leading to incorrect corrections. We define this
+   The output fi will be the input of the next step. As Figure 3 shows,                                     issue as error accumulation, which presents a significant bottleneck
+the functionality indication fi involves the variable definitions, inputs,                                  in the traditional single decoder-only LLM approach during the
+outputs, and operations.                                                                                    localization-then-correction process. Additionally, even when they
+   Figure 3 (b) shows the step 2 named bug insertion procedure.                                             identify the correct snippets, they frequently fail to produce ap-
+GPT-3.5 (G2 ) [19] is prompted by pb to select relevant bug types                                           propriate corrections. This might be because the LLMs still fail to
+suitable for the given refined code Ccorrect from 18 types of logic                                         fully understand the context and bug reason. To address this, we
+bugs, with details given in Section V-A. The bug list will be directly                                      propose an encoder-decoder architecture. This approach allows us to
+concatenated into the prompt pb . Each resulting bug sample contains                                        train the encoder explicitly to identify bug locations more accurately.
+the bug type bt , original code snippet (correct code snippet) scorrect ,                                   Additionally, the encoder provides a soft representation of the bug
+and buggy code snippet sbuggy . This process can be formulated as                                           location, rather than a potentially misleading explicit string. This soft
+follows:                                                                                                    representation, integrated with the decoder through cross-attention,
+                                                                                                            includes more contextual information beneficial for accurate bug
+                     {scorrect , sbuggy , bt } = G2 (pb ||Ccorrect ||fi )
+                                                                                                            correction, thereby enhancing the overall performance of the system.
+We create the buggy code sample Cbuggy simply by replacing the                                                 Based on this observation, we propose to adopt an encoder-decoder
+original correct snippet scorrect with the buggy snippet sbuggy . The                                       structure for HLSDebugger, which consists of an HLS Encoder and
+main supervised dataset is generated through these first two steps,                                         an HLS Decoder, as shown in Figure 5. The HLS Encoder is tasked
+including 300K data samples.                                                                                to identify the location and type of bugs. It also provides contextual
+Fig. 5: The interaction between the HLS encoder and HLS decoder          Fig. 6: Combination of encoder objective and decoder objective for
+within HLSDebugger, along with the ensemble combined loss. The           the encoder-decoder training scheme.
+total loss function is the sum of the bug type prediction loss, bug                                        {i<k}
+location loss, and bug correction loss.                                  ck , which can be denoted as {ci          }.
+                                                                                 ck =   Decoder(<start/>||{ci<k
+                                                                                                            i   }, {Ecls , E1 , ..., EN })      (3)
+information to support the HLS Decoder by directing their attention      ck represents the kth token of the correct code snippet sequence sgen .
+to the critical buggy snippet within the context.                        The input into Decoder <start/> ||{ci<k       } is the concatenation of
+                                                                                                                     i
+   HLS Encoder. Figure 4 showcases the process of the HLSEncoder         the start token <start/> and previous generated sequence. The other
+generating the context representation and using the prediction head      input {Ecls , E1 , ..., EN } is the output embeddings from the encoder.
+for bug type prediction and bug location identification. The HLSEn-      It is provided through the decoder’s cross-attention layers [20]. In
+coder uses a stack of transformer blocks, each consisting of self-       the cross-attention layers, the encoder outputs {Ecls , E1 , E2 , ..., EN }
+attention layers and feed-forward networks. The self-attention mech-     will be taken as key (K) and value (V) embeddings, while the
+anism allows the encoder to capture the context and relationships        intermediate result from each previous decoder layer will be treated
+between different parts of the input sequence. The representation        as a query (Q). The interaction between decoder intermediate results
+generated by the HLSEncoder is a high-dimensional vector, which          and encoder output embeddings in cross-attention layers enables the
+encapsulates its semantic meaning. This representation is then used      decoder to selectively attend to relevant tokens and improve the
+as input to two distinct heads: one for predicting the type of           quality of bug correction.
+bug and another for pinpointing its location. Assume there are N            The decoder and encoder are trained together to learn the interac-
+tokens in the buggy code Cbuggy . The input into the encoder is the      tion with each other with a customized loss, as we will introduce in
+concatenation of the N -token buggy code Cbuggy after a special token    the following sub-section.
+named [CLS], denoted as ([CLS]||Cbuggy ). This special leading
+token [CLS] represents the whole code functionality as well as the
+bug information. The encoder will generate an embedding vector for       C. Training Scheme for Encoder-Decoder Structure
+each of the N tokens, denoted as {E1 , E2 , ..., EN }, as well as a
+leading embedding Ecls for the special token [CLS]. This encoding           Most decoder-only LLMs for generative tasks adopt the basic
+process is formulated below.                                             maximum likelihood estimation (MLE) loss for their fine-tuning
+                                                                         process. This cannot fulfill our requirements for fine-tuning encoder-
+           Ecls , E1 , ..., EN = Encoder([CLS]||Cbuggy )           (2)   decoder structured HLSDebugger on multiple tasks. We fill the
+                                                                         gap by proposing a customized training scheme that simultaneously
+   After encoding the potentially buggy code Cbuggy , these context      trains both the encoder and decoder with distinct loss functions, as
+embeddings Ecls , {E1 , E2 , ..., EN } will be fed into the predic-      illustrated in Algorithm 1.
+tion heads (Htype , Hbug ). Each prediction head is based on a basic
+                                                                            Encoder Training Loss. As introduced in Section IV-B, the input
+multilayer perceptron (MLP). Prediction heads Htype and Hbug will
+                                                                         to the encoder is the buggy code sample Cbuggy , and the prediction
+predict the bug type (prediction denoted as T̂ ) of the overall code
+                                                                         based on encoder outputs is the bug type prediction T̂ and the binary
+and identifying whether each of the N tokens is buggy (prediction
+                                                                         bug classification for each token Iˆ1 , ..., IˆN . The encoder’s objective
+denoted as Iˆ1 , ..., IˆN ), respectively:
+                                                                         is to minimize the combined loss of bug type prediction and bug
+                   Iˆ1 , ..., IˆN = Hbug (E1 , ..., EN )                 location identification.
+                            T̂ = Htype (Ecls )                              The bug type prediction loss is the cross-entropy loss (TypeLoss in
+                                                                         Algorithm 1) for multi-label classification on T̂ , denoted as Ltype . The
+   HLS Decoder. The HLS Decoder is tasked to generate the bug            token classification loss for bug location identification is the simple
+correction Cgen , which is similar to the HLS Encoder as a set of        binary cross-entropy loss (BugLoss in Algorithm 1) on {Iˆ1 , ..., IˆN },
+transformer blocks, but it also includes cross-attention layers that     denoted as Lbug . Additionally, the token distribution is unbalanced
+allow it to ‘attend’ to the encoded input representation. The final      since most tokens are labeled with no bug (i.e., false in token
+layer of the decoder generates sequences of corrected buggy snippets.    classification). To account for the imbalanced distribution, we assign
+Figure 5 shows the dynamics between the encoder and decoder. At          a scaling factor of αt to true labels and αf to false labels when
+each time, Decoder will generate the probability prediction for the      calculating Lbug . For the combinational loss of bug type and token
+next token ck in all vocabularies, based on all previous tokens before   classification, we further assign a factor αtype to bug type loss Ltype
+ Algorithm 1: Training for Encoder-Decoder Structure                           A. Experimental Benchmark and Task
+1    Intialize Training: training epochs: N , training dataset: D, set           Evaluation Benchmark. To evaluate HLSDebugger and other
+      iteration index iter = 0, optimizer: Optm;                               LLM solutions, we utilize the benchmark6 from [1], which comprises
+2    Set Loss Factor: Bug type: αtype , bug location: αbug , buggy             8 different types of logic bugs. All of the types of bugs and a broad
+      token factor: αt , correct token factor: αf , bug correction             spectrum of designs are covered in the selected test samples. The 8
+      generation αdecoder ;                                                    types of bugs are listed as follows [1]:
+3    TypeLoss ← LogitCrossEntropyLoss;
+4    BugLoss ← LogitCrossEntropyLoss(αt , αf );                                  1)   ‘OOB’ - Out-of-bounds array access
+5    GenLoss ← LogitMaximumLikelihoodEstimation;                                 2)   ‘INIT’ - Read of uninitialized variable
+6    while iter < N do                                                           3)   ‘SHFT’ - Bit shift by an out-of-bounds amount
+7        for batch B in D do                                                     4)   ‘INF’ - An infinite loop arising from an incorrect loop termi-
+ 8            Cbuggy , {I1 , I2 , ..., IN }, T, scorrect ← B ;                        nation
+ 9            Ecls , {E1 , E2 , ..., EN } = Encoder([CLS]||Cbuggy ) ;            5)   ‘USE’ - Unintended sign extension
+10            {Iˆ1 , ..., IˆN } = Hbug ({E1 , E2 , ..., EN }) ;                  6)   ‘MLU’ - Errors in manual loop unrolling
+11            T̂ = Htype (Ecls ) ;                                               7)   ‘ZERO’ - Variable initialized to zero instead of nonzero initial-
+12            sgen ← Decoder(E<start/> , {Ecls , E1 , ..., EN });
+                                                                                      izer
+13            Ltype = TypeLoss(T, T̂ ) ;
+                                                                                 8)   ‘BUF’ - Copying from the wrong half of a split buffer
+14            Lbug = BugLoss({I1 , ..., IN }, {Iˆ1 , ..., IˆN }) ;
+15           Lencoder = αtype · Ltype + αbug · Lbug                               The bug location identification performance is evaluated in token-
+16           Ldecoder = GenLoss(scorrect , sgen );                             wise, line-wise, and code-wise granularities. The bug correction
+17           Lall = αencoder · Lencoder + αdecoder · Ldecoder ;                generation accuracy is evaluated by matching the ground truth
+18           Lall . backward() ;                                               correct code snippet with the generated outputs. Detailed metrics are
+19           Optm. step();                                                     introduced in the section (V-C).
+
+                                                                               B. HLSDebugger Implementation in Experiment
+                                                                                  HLSDebugger Structure Details. We developed the HLSDe-
+and a factor αbug to token classification loss Lbug . The loss function        bugger based on a pre-trained CodeT5-Large [22] model, with 24
+of the encoder is defined below:                                               transformer layers for both encoder and decoder (the dimensions of
+                     Lencoder = αtype · Ltype + αbug · Lbug              (4)   the embeddings are 1024, and the head dimension is 16). The number
+                                                                               of layers for our MLP prediction heads (Hbug , Htype ) is set to 3.
+   Decoder Training Loss. During training, the correct code snippet               HLSDebugger Training Details. To avoid potential information
+scorrect in the desired code sample Ccorrect serves as the ground truth for    leakage (i.e., overlap of data samples between training dataset and
+the decoder. scorrect is a sequence of tokens with a total length of K.        testing benchmark [1]), we utilize the Rouge-L [23] metric to
+The decoder’s output, sgen , is compared against scorrect to calculate the     calculate the similarity between codes in our unsupervised dataset
+loss. Denote the sequence of tokens before kth in scorrect as {ci<k  i   },    and that in the testing benchmark [1]. We eliminate code samples that
+the overall MLE loss is:                                                       exhibit high similarity to the testing benchmark [1]. This operation
+                            K
+                            X                                                  removes approximately 2K code samples with a Rouge-L similarity
+             Ldecoder = −         log Decoder(<start/>||{c<k
+                                                          i })           (5)   greater than 0.5. The finalized number of training code samples in
+                            k=1                                                our dataset is around 300K. For training HLS Debugger, the factors
+In this equation, the output from the HLS Decoder is the probability           αtype , αbug , αgen in the Algorithm 1 for are: 0.2, 2, 10. The scaling fac-
+of the kth token across all vocabularies. The loss function aims to            tors (αt , αf ) for token identification loss (BugLoss in Algorithm 1)
+maximize the log-likelihood of the correct snippet sequence scorrect ,         are set as 0.05, 1. We also fine-tuned an Encoder with only bug
+encouraging the decoder to predict the correct token at each step in           identification loss, denoted as HLSEncoder, for an ablation study.
+sequence generation.                                                           The factors are set with the same proportion (αtype , αbug = 0.2, 2)
+   Combined Loss for Ecoder-Decoder. Finally, we combine the                   but larger scale for better convergence.
+loss terms of both encoder and decoder, scaling them with hyper-
+parameters αencoder and αdecoder . The final loss is shown below.              C. Evaluation Metrics
+                                                                                  In this subsection, we introduce the metrics used to evaluate the
+                 Lall = αencoder · Lencoder + αdecoder · Ldecoder        (6)
+                                                                               performance of LLMs for both bug identification and correction.
+   During the training process, we noticed that bug correction by the             Bug Identification Metrics. We evaluate the bug identification
+decoder is more challenging than identifying bug types and locations           accuracy of all models at three different granularities: 1) Token-
+by the encoder. Therefore, we attribute a higher loss scaling factor           wise classification. Similar to the encoder training process, token-
+αdecoder to the decoder loss Ldecoder . Based on the combined loss, the        wise evaluation treats bug location as a token classification problem.
+encoder and decoder in the HLSDebugger are trained simultaneously              2) Line-wise string classification. The line-wise evaluation assesses
+to learn a better interaction through cross-attention layers.                  the match between predicted and actual locations at the line level.
+                                                                               3) Code-wise evaluation based on top-k line predictions. It evaluates
+                         V. E XPERIMENTAL S ETUP                               whether the bug in a code sample is correctly identified. It is based
+  Before introducing results, in this section, we will introduce the
+                                                                               6 To avoid a long overall inference time of LLMs during decoding, we
+details about the setup of our experiment, including the testing
+                                                                                randomly selected 2K samples from the benchmark in [1] for the evaluation
+benchmark and tasks (Sec V-A), the implementation details of our                of all models. Our experiments validate that all model testing accuracies
+HLSDebugger model (Sec V-B), the evaluation metrics (Sec V-C),                  converge very well after more than 500 samples are tested (i.e., change in
+and the selection of baseline models (Sec V-D).                                 average test accuracy is negligible when adding more test samples).
+                Model                      Token-wise accuracy                              Line-wise accuracy                  Code-wise accuracy
+                                   Precision Recall      f1            RoC         Precision Recall       f1          RoC       Top-1      Top-5
+           GPT-3.5 [19]             10.1%        29.1%      0.136      0.513        10.6%       15.4%       0.121    0.554      16.3%       53.4%
+            GPT-4 [19]              12.2%        37.1%      0.168      0.554        13.3%       17.5%       0.145    0.566      19.7%       54.7%
+          Gemma-7B [21]             7.2%         21.0%      0.097      0.447        7.6%        22.3%       0.104    0.451      15.5%       60.7%
+          Gemma-7B UFT              7.3%         18.8%      0.092      0.476        7.5%        19.6%       0.096    0.475      26.1%       67.3%
+          Gemma-7B SFT              22.2%        47.7%      0.279      0.648        20.0%       46.4%       0.255    0.632      37.1%       69.9%
+            HLSEncoder              46.1%        79.8%      0.539      0.913        50.5%       75.4%       0.564    0.899      76.7%       86.9%
+           HLSDebugger              54.3%        83.5%      0.614      0.935        57.7%       78.4%       0.627    0.923      79.5%       87.6%
+                                  TABLE II: Evaluation of bug identification accuracies on different granularities.
+
+on the correctness of the top-1 and top-5 line predictions within each                 Specifically, for the token prediction (‘Token-wise accuracy’ in
+code sample. All evaluations utilize binary classification metrics such             Table II), HLSDebugger shows a significant improvement over GPT-
+as Precision, Recall, F1 score, and the area-under-curve (AUC) of the               4 [19]. Its precision of 54.3% is more than four times higher, and the
+ROC curve [24].                                                                     recall of 83.5% is more than double that of GPT-4 [19]. The high
+   The precision measures the ratio of correctly identified bug                     recall indicates that the HLSDebugger can capture most of the bugs
+locations among all predicted locations, and recall evaluates the                   in the code. The HLSEncoder achieves a recall rate that is nearly
+proportion of correctly identified bug locations against actual bug                 comparable to that of the HLSDebugger (79.8% versus 83.5%),
+locations. It’s worth noting the overall number of buggy tokens/lines               suggesting that HLSEncoder has a similar capability to HLSDebugger
+is far less than non-buggy tokens/lines. In other words, the overall                in identifying bugs. However, HLSEncoder has a lower precision
+dataset is skewed by class bias. Therefore, it is important to report               (46.1% compared to 54.3%), indicating that HLSDebugger is more
+both the precision and recall of each model for a fair evaluation.                  effective at accurately understanding detailed information.
+   Bug Correction Generation Metrics. To evaluate the performance                      For line-wise prediction (‘Line-wise accuracy’ in Table II), exper-
+of LLMs in generating bug corrections, we evaluate whether LLM-                     iments show a similar trend as in token-wise evaluation. In practice,
+generated code snippets align with the desired functionality. Since                 locating the specific buggy line of code is sufficient for identifying the
+LLM decoders are generative models, the outputs they produce are                    problem. HLSDebugger still achieves over two times higher recall and
+in a flexible format, with some contents that are not code but describe             precision than GPT-4 [19], indicating greater robustness and consis-
+the underlying structure and semantics of the code. Thus, evaluation                tency. At the higher level (line-wise) identification, the HLSEncoder
+metrics that are too strict may underestimate the real performance                  shows lower performance than HLSDebugger, but significantly higher
+of LLMs. To better evaluate the quality of the LLMs’ ability on bug                 than Gemma-7B SFT, which aligns with the results on the ‘token-
+correction generation, we employ a ‘strict substring match’ evaluation              wise accuracy’.
+metric. This metric compares the processed7 output from the LLMs                       For code-wise evaluation based on top-k code line predictions
+with the correct label code snippet, trying to capture a strict match8 .            (‘Code-wise accuracy’ in Table II), the HLSDebugger notably excels,
+                                                                                    particularly with the top-1 code line. As defined in Section V-C,
+D. Baseline Selection                                                               top-1 accuracy measures whether the highest probability code line
+                                                                                    prediction is correct, while top-5 accuracy requires only one of the
+   We use GPT-3.5 and GPT-4 [19], the most widely used commercial                   top-5 line predictions to be correct. Consequently, top-5 accuracy is
+LLM solutions, as commercial baseline models for comparison. For                    expected to be substantially higher than top-1. Notably, the accuracy
+open-source LLMs, we experimented on various models, including                      for top-1 and top-5 lines of HLSDebugger reaches 79.5% and 87.6%
+Gemma-7B, Mistral-7B [25], DeepSeek [26], and Code-Llama [27].                      for code-level evaluation, indicating that our model can successfully
+Additionally, to evaluate the impact of bug correction loss on the                  identify bugs in most buggy code samples with 1 to 5 trials.
+bug identification performance, we evaluate the performance of
+HLSEncoder (the Encoder fine-tuned with only bug identification                     B. Bug Correction Performance
+loss) as the ablation study.                                                           In addition to purely identifying bugs, an even more challenging
+                                                                                    task is to correct the bugs in a given code sample Cbuggy . No
+                      VI. E XPERIMENTAL R ESULT
+A. Bug Identification Performance                                                                                   Bug Correction
+                                                                                                Model                                      Model Type
+                                                                                                                      Accuracy
+   Table II presents the comparison of bug identification perfor-
+                                                                                             GPT-3.5 [19]                8.5%
+mance at token-level, line-level, and code-level, respectively. Results                                                                 Commercial Model
+                                                                                              GPT-4 [19]                10.5%
+show that HLSDebugger significantly outperforms both the open-                                                                       Open-sourced model
+source LLM (Gemma-7B) and the commercial GPTs [19] across                                   Gemma-7B [21]               7.5%
+                                                                                                                                       Not fine-tuned
+all three granularities. Even with the significant improvement of                           Gemma-7B UFT                 6.3%            Fine-tuned
+the supervised dataset on improving Gemma-7B, HLSDebugger still                             Gemma-7B SFT                15.1%          on our dataset
+achieves superior performance than Gemma-7B-SFT, demonstrating                                                                       Commercial model
+                                                                                        HLSEncoder + GPT-4              18.9%
+the effectiveness of our encoder-based bug identification solution and                                                                 + our encoder
+debugging training scheme.                                                                   HLSEncoder                               SFT Gemma 7B
+                                                                                                                        23.7%
+                                                                                          + Gemma-7B SFT                               + our encoder
+7 The string will undergo processing to eliminate spaces and special characters.            HLSDebugger                37.6%            Our solution
+8 The label (correct snippet) will be used to strictly match with output of the     TABLE III: Bug correction accuracy comparison. HLSDebugger
+ LLMs within a limited length. Here we limit the LLMs’ generation length
+ to a maximum 3 times of the length of the snippet label.                           outperforms GPT-4 by more than 3×.
+                      Gemma-7B-SFT         GPT-4             HLSDebugger                             GPT-4      Gemma-7B-SFT        HLSDebugger
+                      GPT-3.5              HLSEncoder                                      0.8
+            0.8
+            0.6
+                                                                                           0.6
+
+
+
+
+                                                                                Accuracy
+Precision
+
+
+
+
+            0.4                                                                            0.4
+
+            0.2                                                                            0.2
+
+            0.0                                                                            0.0
+                   OOB     INIT   SHFT     INF    USE     MLU    ZERO    BUF                      OOB    INIT     SHFT   INF    USE     MLU   ZERO   BUF
+
+     (a) Bug identification precision of different LLMs on all bug types.       Fig. 8: Bug correction accuracy of three models on different bug
+                                                                                types. The blue bars correspond to normal bugs, while the orange
+                      Gemma-7B-SFT         GPT-4             HLSDebugger        bars correspond to pragma-related bug types.
+                      GPT-3.5              HLSEncoder
+            1.0
+                                                                                                        Model            Bug Correction Accuracy
+            0.8
+                                                                                                    GPT-3.5 [19]                 36.0%
+            0.6                                                                                      GPT-4 [19]                  43.6%
+Recall
+
+
+
+
+                                                                                                 Gemma-7B-UFT [21]               14.7%
+            0.4
+                                                                                                 Gemma-7B-SFT [21]               45.4%
+            0.2                                                                                    HLSDebugger                   49.1%
+            0.0                                                                 TABLE IV: Bug correction accuracy given ground-truth bug location.
+                   OOB     INIT   SHFT     INF    USE     MLU    ZERO    BUF
+                                                                                   Token-wise bug-identification. Figure 7 shows detailed results on
+            (b) Bug identification recall of different LLMs on all bug types.
+                                                                                identification (a) precision and (b) recall for each individual bug type.
+Fig. 7: Bug identification performance of different LLM solutions on            The accuracy of HLSDebugger significantly exceeds GPT-4 [19] and
+all bug types, including HLSEncoder for ablation study.                         open-source models across all bug types. This superior performance
+                                                                                is consistent with the overall results in Table II.
+                                                                                   Bug Correction Accuracy. Figure 8 shows a detailed bar plot
+information about bug locations is provided. Table III shows the                of the bug correction accuracy of various LLM solutions and our
+performance of LLM solutions in bug correction tasks. Despite                   HLSDebugger on each specific bug type. We can observe that
+Gemma-7B-UFT’s enhanced bug identification (Section VI-A), fine-                all three models show similar trends across different bug types.
+tuning with an unsupervised dataset reduces its performance to 6.3%             Gemma-7B-SFT slightly outperforms GPT-4 [19] in bug corrections.
+on bug correction, compared to 7.5% with Gemma-7B. HLSDe-                       HLSDebugger demonstrates superior performance to both GPT-4 [19]
+bugger accurately corrected bugs in 37.6% of given buggy code                   and Gemma-7B-SFT across the majority of the 8 bug types.
+samples, more than 3 times better than commercial tool GPT-4’s                     Bug Correction Accuracy Given Location. In addition to bug
+10.5%. The supervised fine-tuning improves the correction accu-                 identification, another contribution of HLSDebugger is bug correc-
+racy of Gemma-7B from 3.5% to 15.1% (Gemma-7B SFT). The                         tion. We add a new experiment in Table IV to evaluate the bug
+HLSEncoder further improves the performance of Gemma-7B SFT                     correction accuracy, assuming the correct bug location is given
+by 7.6%, ranking 2nd with 23.7%. Additionally, the HLSEncoder                   (i.e., assuming 100% identification accuracy). Given the ground-
+improves the performance of GPT-4 [19] by 8.4%, ranking 3rd with                truth bug identifications, all LLMs’ performance has been improved.
+18.9%. The above results demonstrate the effectiveness of both our              HLSDebugger still achieves the highest performance 49.1% in this
+proposed dataset and HLSEncoder. The gap between HLSDebugger                    sole bug correction task.
+and HLSEncoder+Gemma-7B-SFT (37.6% v.s. 23.7%) implies the
+advantage of the encoder-decoder structure that combines bug iden-                                              VIII. C ONCLUSION
+tification with correct tasks.                                                    In conclusion, we target the problem of debugging HLS logic
+    Overall, we admit that all existing LLMs, including HLSDebugger             bugs, addressing three challenges: 1) scarcity of circuit data, 2)
+with the best 37% accuracy, are not yet ready for practical debugging           challenge of logic bugs, 3) multi-tasking in HLS debugging. We
+applications. But the obvious 3× superior performance of HLSDe-                 propose the HLSDebugger, a customized LLM-based method for
+bugger over GPT-4 implies room for improvement for specific debug-              HLS logic debugging tasks. HLSDebugger first generates a large-
+ging tasks with customized models. With a larger and higher-quality             scale labeled dataset, then adopts a customized structure, and also
+training dataset, as well as a larger-scale and more LLM structure,             proposes a debugging training scheme. Our solution achieved higher
+we expect a better performance of LLM-aided HLS debugging.                      performance on both bug identification and correction generation
+                                                                                compared with commercial LLM solutions.
+                                   VII. D ISCUSSION
+  In this section, we present more detailed results of HLSDebugger                                           IX. ACKNOWLEDGEMENT
+on each individual bug type. We also report detailed results of GTP-4              This research was supported by Hong Kong Research Grants
+[19] and Gemma-7B-SFT, the two strongest baselines.                             Council (RGC) CRF-YCRG Grant C6003-24Y, GRF 16200724, and
+  We further provide detailed results on each of the 8 types of bugs.           ACCESS – AI Chip Center for Emerging Smart Systems, sponsored
+The detailed results cover two parts: 1) Token-wise bug identification,         by the InnoHK initiative of the Innovation and Technology Commis-
+2) Bug correction accuracy.                                                     sion of the Hong Kong Special Administrative Region Government.
+                               R EFERENCES                                        [25] A. Q. Jiang, A. Sablayrolles, A. Mensch, C. Bamford, D. S. Chaplot,
+                                                                                       D. d. l. Casas, F. Bressand, G. Lengyel, G. Lample, L. Saulnier et al.,
+ [1] L. J. Wan, Y. Huang, Y. Li, H. Ye, J. Wang, X. Zhang, and D. Chen,                “Mistral 7b,” arXiv preprint arXiv:2310.06825, 2023.
+     “Invited paper: Software/hardware co-design for llm and its application      [26] D. Guo, Q. Zhu, D. Yang, Z. Xie, K. Dong, W. Zhang, G. Chen, X. Bi,
+     for design verification,” in In ASP-DAC, 2024, pp. 435–441.                       Y. Wu, Y. Li et al., “Deepseek-coder: When the large language model
+ [2] B. Yang, H. Tian, W. Pian, H. Yu, H. Wang, J. Klein, T. F. Bissyandé, and        meets programming–the rise of code intelligence,” 2024.
+     S. Jin, “Cref: An llm-based conversational software repair framework for     [27] B. Roziere, J. Gehring, F. Gloeckle, S. Sootla, I. Gat, X. E. Tan, Y. Adi,
+     programming tutors,” arXiv preprint arXiv:2406.13972, 2024.                       J. Liu, T. Remez, J. Rapin et al., “Code llama: Open foundation models
+ [3] Y. Qin, S. Wang, Y. Lou, J. Dong, K. Wang, X. Li, and X. Mao,                     for code,” 2023.
+     “Agentfl: Scaling llm-based fault localization to project-level context,”
+     arXiv preprint arXiv:2403.16362, 2024.
+ [4] C. Lee, C. S. Xia, J.-t. Huang, Z. Zhu, L. Zhang, and M. R. Lyu, “A
+     unified debugging approach via llm-based multi-agent synergy,” 2024.
+ [5] J. Xu, Y. Fu, S. H. Tan, and P. He, “Aligning llms for fl-free program
+     repair,” arXiv preprint arXiv:2404.08877, 2024.
+ [6] K. Levin, N. van Kempen, E. D. Berger, and S. N. Freund, “Chatdbg:
+     An ai-powered debugging assistant,” arXiv preprint arXiv:2403.16354,
+     2024.
+ [7] L. Zhong, Z. Wang, and J. Shang, “Ldb: A large language model
+     debugger via verifying runtime execution step-by-step,” arXiv preprint
+     arXiv:2402.16906, 2024.
+ [8] Y. Tsai, M. Liu, and H. Ren, “Rtlfixer: Automatically fixing rtl syntax
+     errors with large language models,” 2023.
+ [9] X. Yao, H. Li, T. H. Chan, W. Xiao, M. Yuan, Y. Huang, L. Chen, and
+     B. Yu, “Hdldebugger: Streamlining hdl debugging with large language
+     models,” arXiv preprint arXiv:2403.11671, 2024.
+[10] W. Fu, K. Yang, R. G. Dutta, X. Guo, and G. Qu, “Llm4sechw:
+     Leveraging domain-specific large language model for hardware debug-
+     ging,” in 2023 Asian Hardware Oriented Security and Trust Symposium
+     (AsianHOST). IEEE, 2023, pp. 1–6.
+[11] S. Liu, W. Fang, Y. Lu, Q. Zhang, H. Zhang, and Z. Xie, “Rtlcoder:
+     Outperforming gpt-3.5 in design rtl generation with our open-source
+     dataset and lightweight solution,” 2023.
+[12] Y. Zhang, Z. Yu et al., “Mg-verilog: Multi-grained dataset to-
+     wards enhanced llm-assisted verilog generation,” arXiv preprint
+     arXiv:2407.01910, 2024.
+[13] D. Lin, J. Koppel, A. Chen, and A. Solar-Lezama, “Quixbugs: a multi-
+     lingual program repair benchmark set based on the quixey challenge,”
+     in Proceedings Companion of the 2017 ACM SIGPLAN International
+     Conference on Systems, Programming, Languages, and Applications:
+     Software for Humanity, ser. SPLASH Companion 2017. New York,
+     NY, USA: Association for Computing Machinery, 2017.
+[14] J. Czerwonka, M. Greiler, C. Bird, L. Panjer, and T. Coatta, “Codeflow:
+     Improving the code review process at microsoft: A discussion with
+     jacek czerwonka, michaela greiler, christian bird, lucas panjer, and terry
+     coatta,” Queue, vol. 16, no. 5, oct 2018.
+[15] R. Ma, Y. Yang, Z. Liu, J. Zhang, M. Li, J. Huang, and G. Luo,
+     “Verilogreader: Llm-aided hardware test generation,” 2024.
+[16] S. Qiu, B. Tan, and H. Pearce, “Explaining eda synthesis errors with
+     llms,” arXiv preprint arXiv:2404.07235, 2024.
+[17] L. Collini, S. Garg, and R. Karri, “C2hlsc: Can llms bridge the software-
+     to-hardware design gap?” arXiv preprint arXiv:2406.09233, 2024.
+[18] C. Xiong, C. Liu, H. Li, and X. Li, “Hlspilot: Llm-based high-level
+     synthesis,” 2024.
+[19] J. Achiam, S. Adler, S. Agarwal, L. Ahmad, I. Akkaya, F. L. Aleman,
+     D. Almeida, J. Altenschmidt, S. Altman, S. Anadkat et al., “Gpt-4
+     technical report,” arXiv preprint arXiv:2303.08774, 2023.
+[20] A. Vaswani, N. Shazeer, N. Parmar, J. Uszkoreit, L. Jones, A. N. Gomez,
+     Ł. Kaiser, and I. Polosukhin, “Attention is all you need,” Advances in
+     neural information processing systems, vol. 30, 2017.
+[21] G. Team, T. Mesnard, C. Hardin, R. Dadashi, S. Bhupatiraju, S. Pathak,
+     L. Sifre, M. Rivière, M. S. Kale, J. Love et al., “Gemma: Open
+     models based on gemini research and technology,” arXiv preprint
+     arXiv:2403.08295, 2024.
+[22] Y. Wang, W. Wang, S. R. Joty, and S. C. H. Hoi, “Codet5: Identifier-
+     aware unified pre-trained encoder-decoder models for code understand-
+     ing and generation,” ArXiv, 2021.
+[23] C.-Y. Lin, “ROUGE: A package for automatic evaluation of summaries,”
+     in Text Summarization Branches Out. Barcelona, Spain: Association
+     for Computational Linguistics, Jul. 2004.
+[24] A. P. Bradley, “The use of the area under the roc curve in the evaluation
+     of machine learning algorithms,” Pattern recognition, vol. 30, no. 7, pp.
+     1145–1159, 1997.
+

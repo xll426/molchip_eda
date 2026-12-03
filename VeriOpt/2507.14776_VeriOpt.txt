@@ -1,0 +1,733 @@
+                                              VeriOpt: PPA-Aware High-Quality Verilog Generation via
+                                                                Multi-Role LLMs
+                                                                         Kimia Tasnia1 , Alexander Garcia1 , Tasnuva Farheen2 , Sazadur Rahman1
+                                                             1
+                                                                 Department of ECE, University of Central Florida;2 Department of CSE, Lousiana State University
+                                                                       {1 kimia.tasnia, alexander.garcia, mohammad.rahman}@ucf.edu; 2 tfarheen@lsu.edu
+
+
+
+                                            Abstract—The rapid adoption of large language models (LLMs) in                                                                      1
+                                         hardware design has primarily focused on generating functionally correct
+                                         Verilog code, overlooking critical Power-Performance-Area (PPA) metrics              Module             Input      Large-Language        Incorrect
+                                         essential for industrial-grade designs. To bridge this gap, we propose              Definition         Prompts          Model          Functionality
+                                         VeriOpt, a novel framework that leverages role-based prompting and                                                                     2
+                                         PPA-aware optimization to enable LLMs to produce high-quality, syn-                                    No
+                                         thesizable Verilog. VeriOpt structures LLM interactions into specialized                                                                Difficult to
+arXiv:2507.14776v1 [cs.SE] 20 Jul 2025
+
+
+
+
+                                         roles (e.g., Planner, Programmer, Reviewer, Evaluator) to emulate human                          Yes                                   Debug/Scale
+                                                                                                                                                 Func
+                                         design workflows, while integrating PPA constraints directly into the                                   Eval?                          3
+                                         prompting pipeline. By combining multi-modal feedback (e.g., synthesis
+                                         reports, timing diagrams) with PPA aware prompting, VeriOpt achieves              LLM-generated                      Simulation       Un-optimized
+                                                                                                                           Hardw are Code                    by TestBench     PPA & Synthesis
+                                         PPA-efficient code generation without sacrificing functional correctness.
+                                         Experimental results demonstrate up to 88% reduction in power, 76%               Fig. 1: Existing LLM-based HDL generation flow and its limitations.
+                                         reduction in area and 73% improvement in timing closure compared to
+                                         baseline LLM-generated RTL, validated using industry-standard EDA           datasets. The lack of diversity in GitHub code distribution, specif-
+                                         tools. At the same time achieves 86% success rate in functionality          ically, the scarcity of HDL codes significantly limits their efficiency
+                                         evaluation. Our work advances the state-of-the-art AI-driven hardware
+                                         design by addressing the critical gap between correctness and quality,
+                                                                                                                     in RTL code generation [6]. Moreover, existing frameworks attempt to
+                                         paving the way for reliable LLM adoption in production workflows.           achieve functional and syntactical correctness through expensive fine-
+                                            Index Terms—Design Automation, HDL, LLM, PPA Optimization                tuning, iterative refinement, or testbench validation [23], they lack
+                                                                                                                     systematic integration of hardware-specific optimization heuristics
+                                                                    I. I NTRODUCTION                                 (e.g., resource sharing, timing closure). Without PPA awareness,
+                                            System on Chips (SoCs) contain multiple modules, including               LLM-generated RTL risks inefficiencies (e.g., redundant logic, sub-
+                                         microprocessors, memory, and control logic. Hardware descrip-               optimal pipelining) that are costly or impossible to rectify during
+                                         tion languages (HDLs) such as Verilog, VHDL, SystemVerilog, or              post-synthesis process [25]. Therefore, it is critical to generate both
+                                         C++/SystemC are generally used to describe these modules. Elec-             functionally correct and PPA optimized code using LLMs. However,
+                                         tronic design automation processes, e.g., integration, synthesis, veri-     it is inherently challenging to generate PPA-optimized RTL code
+                                         fication, placement, routing, and optimizations are then carried out on     using LLMs due to fundamental gaps between language modeling
+                                         the HDL codes with target specifications, and technology libraries.         and hardware design expertise pertaining from lack of PPA awareness
+                                         The growing complexity and scale of SoCs, rapid advancement of              in training data [26], design optimization aspects, trade-offs, and
+                                         semiconductor technology, and diminishing time-to-market windows,           hardware physics.
+                                         necessitate the implementation of automated tools and methodologies            To investigate the gap between LLM-generated RTL codes and re-
+                                         for HDL code generation to enhance the design flow, minimize human          alistic, optimized hardware codes, we explore the following research
+                                         error, and expedite the entire design cycle from concept to silicon,        questions.
+                                         thereby facilitating efficient design space exploration and power,          RQ1. How can LLMs generate functionally correct code with trans-
+                                         performance, and area (PPA) optimized solutions.                            parency and readability without expensive pre-training or fine-tuning?
+                                            Large language models (LLMs) are rapidly transforming HDL
+                                                                                                                     RQ2. Can LLM generate high-quality code considering different
+                                         development by automating register-transfer-level (RTL) code genera-
+                                                                                                                     trade-offs of PPA metrics as per the design constraints?
+                                         tion [1–6], test bench writing [7], design optimization [4, 8], scripting
+                                                                                                                        By researching the above questions, in this paper we propose
+                                         of EDA tools [9], resolving errors [9–13], and analyzing reports [9].
+                                                                                                                     VeriOpt by offering two key innovations: (i) role-based prompting
+                                         Recent works leverage hierarchical decomposition [14–17], multi-
+                                                                                                                     and (ii) PPA-aware contextual learning. As shown in Fig. 3, unlike
+                                         agent collaboration [18, 19], fine-tuning [20], and chain-of-thought
+                                                                                                                     existing methods, VeriOpt performs functional and PPA evaluation in
+                                         (CoT) techniques [7, 10, 21] to produce functionally correct RTL
+                                                                                                                     the loop. The key contributions of this work is as follows.
+                                         code, with commercial (e.g., GPT, Claude) and open-source (e.g.,
+                                         Llama) models adapted for hardware-specific tasks. As shown in              •   VeriOpt addresses functional correctness via role-based framework
+                                         Fig. 1, existing LLM-based HDL generation approaches primarily                  that decomposes LLM tasks into four specialized roles - planner
+                                         focus on simulation based verification in-the-loop for syntactical and          (breaks down the design into step-by-step sub-tasks), programmer
+                                         functional correctness. Despite their great promises, these methods             (generates RTL code), reviewer (validates proper execution of the
+                                         produce partially functional codes [22] which are difficult to debug            tasks), and evaluator (iteratively refines prompts based on error
+                                         and often overlooks scalability, interpretability, synthesizability, and        logs)—ensuring transparent, debug-friendly code generation. This
+                                         most importantly, power, performance, and area (PPA) optimization,              systematic interplay of LLM role helps scalability, interpretability,
+                                         critical metrics for industrial-grade designs [22–24].                          and transparency for debugging.
+                                            LLMs are language models trained with huge corpus of code                •   For PPA optimization, VeriOpt injects hardware-specific expertise
+                                         repositories, such as, GitHub [6], along with other modalities of               into prompts, guiding the LLM to apply power-saving techniques
+TABLE I: Comparison of Recent works on RTL Generation by LLM. Here,                                                                                … … … … … … … … … …
+                                                                                                            … … … … … … … … … …                    // One-hot FSM: reduces decoding logic
+PMT = Prompt Engineering, ICL = In-context learning                                                         // Binary encoding                     typedef enum logic [3:0] {
+                                                                                                            typedef enum logic [1:0] {               IDLE     = 4'b0001,
+                                                                                                              IDLE = 2'b00,                          COMPUTE1 = 4'b0010,
+                             Objective                                                                        COMPUTE1 = 2'b01,                      COMPUTE2 = 4'b0100,
+           Works                                   Approach                                                   COMPUTE2 = 2'b10,                      DONE     = 4'b1000
+                            Func.   PPA                                                                       DONE = 2'b11                         } state_t;
+                                                                                                            } state_t;                             // Gated clock enables during active states
+     Thakur et al. [1, 2]    ✓       ×     Fine-tuning on golden RTL                                        // Always clocked, even when idle      wire clk_en=(state==COMPUTE1||COMPUTE2);
+                                                                                                            always @(posedge clk ...) begin        wire clk_gated = clk & clk_en;
+      Chang et al. [4]       ✓       ×         Prompt-based RTL                                               if (!rst_n)
+                                                                                                                result <= 0;
+                                                                                                                                                   // Compute block: only clocked when active
+                                                                                                                                                   always @(posedge clk_gated ...) begin
+        Lu et al [3]         ✓       ×     Natural-language prompted                                          else begin
+                                                                                                            … … … … … … … … … …
+                                                                                                                                                     if (!rst_n)
+                                                                                                                                                       result <= 0;
+                                                                                                                     85% Dynamic Power Reduction
+       Liu et al. [5]        ✓       ×       Fine-tuning with HDL                                             end
+                                                                                                            end      25% Leakage Power Reduction
+                                                                                                                                                     else begin
+                                                                                                                                                   … … … … … … …
+    DeLorenzo et al. [27]    ✓       ×     Monte Carlo search-guided                                        … … … … …29%
+                                                                                                                      … …Area
+                                                                                                                           … …Reduction
+                                                                                                                               …                     end
+                                                                                                                                                   end
+                                                                             (a) GitHub Code Distribution        (b) Base FSM RTL Code             … … … … … … … (c) PPA-optimized Code
+        Pei et al. [8]       ✓       ×       Fine-tuning with HDL
+      Wang et al. [18]       ✓       ×       Fine-tuning with HDL          Fig. 2: Challenges and limitations of current work. (a) Code distribution in
+      Zhang et al. [15]      ✓       ×        Fine-tuning with ICL         GitHub, (b) an LLM-generated RTL code, and its (c) PPA-optimized version.
+      Tang et al. [28]       ✓       ×            Modular PMT              B. PPA optimization techniques in Hardware Code Generation
+    This work (VeriOpt)      ✓       ✓    Role-based, PPA-aware PMT
+                                                                              In real-world hardware design, teams often confront a delicate
+    (clock-gating, power-gating, and resource sharing), area reduction     balancing act among three crucial hardware measures - power, perfor-
+    (finite state machine encoding, resource sharing), and performance     mance, and area (PPA). Choosing to optimize for one usually imposes
+    enhancements (pipelining, loop unrolling, and delay optimization).     trade-offs on the others. For instance, clock gating or power gating
+•   By combining structured role interactions with domain-aware            can reduce dynamic and leakage power but may introduce additional
+    prompting, VeriOpt achieves synthesizable, PPA-efficient RTL that      area overhead and design complexity [29]. Similarly, pushing for
+    aligns with industrial design constraints, surpassing LLM-generated    higher clock frequency or deeper pipelines can boost performance
+    ‘correct-but-suboptimal’ outputs.                                      but might lead to larger area and greater power consumption [30].
+•   VeriOpt on RTLLM [3] benchmark generates 86% functionally              Because every hardware application has different cost, speed, and
+    correct code and enhances power, performance, and area of LLM-         energy constraints, it is essential for an LLM-based approach to
+    generated code by 88%, 73%, and 76%, respectively.                     generate Verilog codes that match the chosen priority, be it minimal
+                                                                           power, minimal area, or maximum speed while adhering to functional
+                 II. P RELIMINARIES AND M OTIVATION                        requirements. In practice, area optimization often involves resource
+                                                                           sharing (reducing dedicated hardware units and reusing them for
+   In this section, we first briefly review the existing works on LLM-     multiple operations), dead code elimination, and careful fanout man-
+based RTL generation and highlight their limitation. Later, we survey      agement to trim unnecessary buffering [29, 30]. Power optimization
+the established PPA optimization techniques in hardware codes before       methods include clock gating and power gating (both disabling
+infusing out motivation behind VeriOpt.                                    inactive circuitry), selecting low-power arithmetic operators, and
+                                                                           minimizing switching activity through operand isolation [29]. Per-
+                                                                           formance optimization, on the other hand, relies on architectural
+A. Existing Works and Their Limitations                                    choices like pipelining (shortening critical paths) [30], retiming
+   Recent advances in LLM-assisted hardware design have predomi-           (balancing gate delays by moving registers) [31], and loop unrolling
+nantly focused on achieving functional correctness, employing three        (enabling parallel execution) [30]. By systematically incorporating
+main methodologies.                                                        these techniques into RTL code, hardware developers can achieve
+ 1 Fine-Tuning with HDL Datasets: Early adoption of LLM for RTL            designs that not only meet performance targets but also keep power
+generation [1, 2, 5, 18] utilize supervised fine-tuning (SFT) strategies   and area in check—precisely the design adaptability that an LLM
+on curated HDL datasets. While these methods significantly enhance         must offer in next-generation EDA workflows.
+syntax and functional correctness, they typically lack explicit opti-      C. Motivation
+mization for critical hardware metrics such as power, performance,            Fig 2(a) shows a distribution of GitHub codes for various program-
+and area (PPA). Additionally, reliance on proprietary or high-quality      ming languages. It can be noticed that hardware codes contributes
+datasets poses challenges for broad accessibility.                         on 0.3% of the dataset [6]. LLMs being trained with GitHub code
+ 2 Prompt Engineering (PMT): Chang et al. [4] and Tang et al. [28]         repositories possess performance gap in Verilog code generation [32].
+apply structured prompting approaches, breaking down complex RTL           As highlighted in previous works, this data scarcity concern makes
+generation tasks into manageable modules. Lu et al. [3] advances           it challenging and expensive to bridge the gap by pretraining [22].
+further by leveraging natural-language-based prompt methods to             Fine-tuning can be performed using relatively smaller HDL datasets,
+simplify user interaction. Although highly effective for interactive and   fewer optimization steps, and modest batch sizes [22]. However,
+collaborative designs, these methods generally remain disconnected         as discussed in Sec II-A, the lack of high-quality, diverse, and
+from hardware synthesis insights, thus lacking direct integration with     open-source hardware dataset makes fine-tuned models to under-
+PPA optimization processes.                                                perform [1, 2, 5, 18]. Therefore, as specified in RQ1, in this work,
+ 3 Search-Based and Hybrid Approaches: DeLorenzo et al. [27]               our motivation is to explore multi-role LLM-based prompting, as an
+introduced Monte Carlo Tree Search (MCTS), enhancing design                alternative, to generate functionally correct Verilog codes.
+space exploration and validation rigor. Zhang et al. [15] presented           Although achieving functional correctness in RTL is crucial, omit-
+a hybrid approach combining supervised fine-tuning with in-context         ting PPA metrics at this early design phase can have grave repercus-
+learning (ICL), improving generalization and error reduction in RTL        sions later [22, 23]. Let us consider a System-on-Chip (SoC) team
+generation tasks. Despite these innovative strategies, PPA metrics         that only identifies massive power leakage after tape-out, discovering
+are usually addressed as post-design verification criteria rather than     that the idle blocks were not properly clock-gated. Rectifying this
+integrated optimization objectives. Moreover, post-LLM search im-          design flaw means a multi-million-dollar re-spin of the whole design,
+poses additional complexity to the RTL generation process. Table I         implementation, and manufacturing cycle. Worse still, if performance
+compares these methods, their objectives, and approach.                    issues manifest like failing to close timing at the desired clock
+                                                                                   2) Multi-Role Prompting: As discussed in previous subsection,
+                                                                                we propose a multi-role based prompting techniques to address the
+   Definition,   Multi-Role       LLM          LLM        LLM     Simulation
+  Constraints    Prompting      Planner    Programmer   Reviewer by TestBench   reasoning and transparency concern of LLM-based HDL genera-
+                                                                                tion. In this approach, LLM plays different roles as a - Planner,
+                                             No
+                                                                                Programmer, Reviewer and Evaluator to generate a functionally
+                                                                                correct RTL code as presented in Fig 3. In this figure, first design
+                                          Yes Func
+                                                                                specifications are provided to the LLM Planner to plan the execution
+                                              Eval?
+PPA-optimized     Contextual Prompting                    LLM        Error      strategy. The LLM Programmer follows the planning steps and de-
+  HDL Code        For PPA Optimization                  Evaluator    Logs       velops the Verilog code. The developed code is reviewed by the LLM
+Fig. 3: Overview of VeriOpt LLM-based HDL coding flow with multi-role           Reviewer to ensure all the planning strategies have been executed in
+(green) and contextual PPA-aware prompting (purple).                            the code. Followed by, the LLM Evaluator assesses and analyzes the
+frequency, the entire product launch can be delayed or forced to                code for any potential errors and suggests possible fixes. Fixing and
+operate at suboptimal speeds. Fig. 2(b-c) illustrates how seemingly             evaluating goes on a feedback process until a functionally correct
+minor oversights in low-level RTL eventually amplify into large-scale           code is generated. The details of this framework with corresponding
+cost, time, and performance penalties downstream. By rewriting the              examples are described in the following sections.
+baseline Verilog code of Fig. 2(b) for one-hot encoding and clock-
+                                                                                LLM Planner: A good planning is a prerequisite for any successful
+gating, one can reduce the dynamic power, leakage power, and area
+                                                                                task. Similarly for RTL, designers plan how they are going to develop
+by 85%, 25%, and 29%, respectively. Therefore, VeriOpt addresses
+                                                                                the code according to the specification. Being inspired from this, the
+RQ2 by injecting PPA-oriented context into LLMs, enabling them to
+                                                                                first role of LLM is a planner to layout the execution steps based on
+produce Verilog codes optimized for power, performance, and area.
+                                                                                the given problem statement as follows.
+   Motivated by these high stakes, VeriOpt fuses role-based prompting
+                                                                                • LLM is given the problem as a plain text with module definitions
+with PPA-aware in-context learning to pursue both (i) functional
+                                                                                   - module name, and input/output ports based on the specification.
+correctness and (ii) design quality. Essentially, we aim for LLMs
+                                                                                • LLM as a planner creates a number of implementation steps that
+that generate not only syntactically and semantically valid code, but
+                                                                                   describe every granular stage of the code it plans to execute.
+also code that meets PPA criteria established by hardware engineers.
+                                                                                • The steps include low-level hardware primitives, such as, any
+We detail these methods in Sec. III.
+                                                                                   internal registers and parameters necessary to define, states for
+                              III. M ETHODOLOGY                                    finite state machine (FSM), number of always blocks, blocking
+   In this section we present the VeriOpt framework by explaining its              or non-blocking assignments, and so on.
+role-based prompting and PPA-aware in-context learning mechanism.               These implementation steps help to get a clear understanding of
+                                                                                LLM‘s thought process as a planner to the designer to address the
+A. RQ1: How LLM Can Generate Functionally Correct Code                          problem statement. In Fig. 4 a functionally correct ‘Signal Generator’
+                                                                                RTL code development flow is presented involving different roles of
+   In this subsection we first emphasize why existing LLM-based                 LLMs. The LLM planner planned 4 implementation steps to execute
+HDL coding methods fails to generate functionally correct code                  based on the given problem statement from the designer. Here, we
+due to surface-level modification and lack of reasoning. Later, we              provided this problem with input and output ports as a RTL designer.
+explain the multi-role prompting mechanism proposed by VeriOpt
+that mimics human coding flow.                                                  LLM Programmer: As shown in Fig. 3, followed by the planning
+   1) Challenges in Functional Code Generation: Most existing                   stage, LLM plays the role as a programmer with following sub-tasks.
+works treat large language models (LLMs) as black-boxes modify-                 • The programmer develops the Verilog code as per the description
+ing only surface-level components, such as, the fine-tuning/training               of the implementation steps. It executes exactly each step planned
+dataset [1, 2, 5, 18], prompt template [3, 4, 28], or post-processing              by the planner while developing the code.
+search strategy [15, 27] without investigating how the LLM internal-            • It also adds comments alongside the code lines, explicitly showing
+izes and reasons through hardware design tasks. This oversight leaves              the execution of the implementation steps which later helps as a
+a critical gap regarding intermediate cognitive steps required for                 reference of reasoning for debugging.
+reliable HDL generation - how LLMs decompose natural language                   In this way, the designer can follow whether the LLM executed
+into hardware primitives (e.g., registers, FSMs), why they select               every step it previously planned out and did not change the imple-
+specific operators or coding styles (e.g., blocking vs. non-blocking            mentation flow out of the designer’s knowledge. Fig. 4 shows the
+assignments), where they struggle to align high-level intent with               code developed by LLM Programmer for ‘Signal Generator’ followed
+synthesizable RTL constructs. Without exposing these intermediate               by the LLM planner’s implementation steps. Each step is explicitly
+steps, it becomes extremely difficult (iterative process) to trace the          mentioned with comment inside the code.
+source of functionality mismatches or to debug flawed RTL behavior.
+Moreover, these intermediate steps serve as a chain-of-thought mech-            LLM Reviewer: To verify whether LLM is following the exact steps,
+anism, which is empirically known to improve reasoning quality in               at this stage we guide it to act as a reviewer with following tasks.
+code generation tasks [33]. In the next subsection, we discuss, how             • Reviewer will ensure the Programmer executed all the implemen-
+VeriOpt addresses this gap through a multi-role prompting framework                tation steps in it’s code.
+that decomposes HDL generation into transparent, intermediate stages            • It will check the generated RTL thoroughly and explain each
+- planning, programming, reviewing, and evaluating, thus offering                  implementation step addressed inside the codes.
+interpretability, correctness-by-construction, and guided debugging             • With it’s careful reviewing, it will find out if any step is missed
+throughout the RTL development flow mirroring human workflow.                      by the programmer and indicate so that the programmer can fix it.
+The documentation of intermediate decisions enables stepwise vali-              With this step, LLM Reviewer not only confirms the proper execution
+dation, and embeds hardware-aware checks before code completion.                of the implementation steps but also provide the transparency to the
+                    DESIGNER                                       PLANNER                                     PROGRAMMER                                  REVIEWER
+       Implement a Triangle Wave signal             Implementation Steps                         module signal_generator (input …... );        Review Checklist Based on the
+       generator module that generates a            [Step 1] Declare internal registers                                                        Planner's Implementation Stages:
+       waveform by incrementing and                 • Declare wave as a reg [4:0] (5-bit)           // [STEP 1] Declare internal registers
+       decrementing a 5-bit signal named            • Declare dir_up as a reg to control          reg dir_up; // Direction control: …..        Step 1: Declare internal registers:
+       "wave". The waveform cycles between                direction (up/down)                                                                  wave [4:0], dir_up
+       0 and 31, which is incremented or            [Step 2] Implement reset behavior               // [STEP 2] Implement logic with reset     ✅wave and dir_up correctly
+       decremented by 1.                            On rst_n == 0:                                  always @(posedge clk or negedge            declared
+                                                    • Set wave <= 0                              rst_n) begin                                  Step 2: Reset behavior: wave <= 0,
+       Module name:                                 • Set dir_up <= 1 (start by                        if (!rst_n) begin                       dir_up <= 1 when !rst_n
+        signal_generator                                  incrementing)                                      ……………….                           ✅Clear reset condition
+                                                    [Step 3] Implement waveform generation                                                     implemented
+       Input ports:                                 logic                                          // [STEP 3] Waveform generation logic       Step 3a: Increment logic: if dir_up ==
+          clk: Clock signal used for synchronous    On every posedge clk:                               if (dir_up) begin // [STEP 3a]         1, increment wave until 31, then flip
+       operation.                                   If dir_up == 1:                                         if (wave == 5'd31) begin           ✅Handled properly with conditional
+          rst_n: Active-low reset signal.           • If wave == 31 → change dir_up <= 0                       ………………………...                    toggle
+       Defined as 0 for reset and 1 for reset             and decrement wave                             end else begin // [STEP 3b]           Step 3b: Decrement logic: if dir_up ==
+       signal inactive.                             • Else → increment wave                                 if (wave == 5'd0) begin            0, decrement wave until 0, then flip
+                                                    Else (dir_up == 0):                                    wave <= wave + 1;                   ✅Correct logic written and
+       Output ports:                                • If wave == 0 → change dir_up <= 1                        ……………………………                     transitions handled
+         wave: 5-bit output waveform signal               and increment wave                               end                                 Step 4: Output assignment: wave is
+       representing the generated waveform.         • Else → decrement wave                                                                    directly used as output
+                                                    [Step 4] Assign wave to the output             // [STEP 4] Output wave is already          ✅Since wave is declared as output
+       act as a planner to execute this             • Since wave is a reg, it can be directly    declared as reg [4:0]                         reg, no extra assign needed
+       problem                                            used as the output                     endmodule
+
+
+       As the Reviewer, I will now evaluate         module signal_generator (                    Let's dive into analyzing the provided        Your design did not pass the
+       whether the Programmer correctly              input ………..);                               errors and testbench behavior to find out     testbench, here are the errors-
+       addressed all the errors identified                                                       possible fixes for the design-                ❌ Error at index 0 @ time 20 ns |
+       during the evaluation of the                 // Step 1: ……….                                                                            wave = 1, expected = 0
+       signal_generator design-                                                                  🔍 Issue Analysis from Evaluation              ……………………..
+                                                    // Step 2: always @(posedge clk or           From the testbench and waveform:              ❌ Error at index 99 @ time 1010 ns
+       ✅ Made sure wave starts from 0 by            negedge rst_n) begin                                                                       | wave = 24, expected = 28
+       initializing wave <= 0 on reset.                if (!rst_n) begin                         Fix 1: The wave signal skips the initial 0
+                                                           wave <= 5'd0; // Fix 1: Start at 0    (starts from 1).                              And this is the testbench your code
+       ✅ Direction flag (dir_up) is toggled         // (Previously it went to 1 immediately)                                                   was checked against-
+       after holding at 31 or 0, not before. This   ……………...                                     Fix 2: It does not hold at peaks (31 and 0)   module tb_signal_generator (……..);
+       allows waveform to peak/floor for a full            // Step 3                             for an extra cycle, which is expected in a     signal_generator uut (………..);
+       cycle.                                              // Fix 2: Hold at wave = 31 for one   clean triangle waveform.                      …………...
+                                                    extra cycle before switching to down                                                        initial begin
+       ✅Logic ensures proper symmetric                     if (wave == 5'd31 && dir_up)          Fix 3: It changes direction too quickly at    ……………...
+       triangle waveform with controlled            begin …………..                                 boundary values — we need a full cycle          repeat (100) begin
+       toggling direction and output.                      // Fix 3: Hold at wave = 0 for one    where wave = 31 and wave = 0.                     if (wave !== reference[i]) begin
+                                                    extra cycle before switching to up                                                               error = error + 1;
+                                                           else if (wave == 5'd0 && !dir_up)                                                   …………….
+                                                    begin …………...                                                                               end
+                                                    endmodule                                                                                  endmodule
+
+                    REVIEWER                                   PROGRAMMER                                       EVALUATOR                                  DESIGNER
+           Fig. 4: Multi role based LLM’s (Planner, Programmer, Reviewer, Evaluator) flow diagram to develop a functionally correct Verilog code.
+
+designer in the code generated by LLM. Fig. 4 shows how the LLM                                  Reviewer’s confirmation of the fixes inside the code clearly shows
+Reviewer verified each and every implementation steps in the RTL                                 a transparent workflow. Therefore, the designer no longer needs to
+code and labeled with check marks for successful implementation.                                 blindly rely on LLM’s job of evaluating and rewriting the code; rather,
+                                                                                                 he/she can monitor each step easily to find any ambiguity.
+LLM Evaluator: After successfully confirming that all the imple-                                    Fig. 4 presents these steps followed by the LLM Reviewer’s
+mentation steps are executed by the LLM Programmer, the next role                                role. After getting several errors while running against the ‘Signal
+is to act as an evaluator as follow to verify the functional correctness.                        Generator’ testbench, we provided these error logs along with the
+•   Evaluator verifies the syntactical and functional correctness of the                         testbench to the LLM Evaluator. The evaluator analyzed these errors
+    code developed by LLM Programmer.                                                            and suggested 3 possible fixes. In the following step, LLM Program-
+•   The flow also runs the LLM Programmer-generated Verilog code                                 mer implemented these fixes and explicitly specified the fixes with
+    with the corresponding testbench in the verification tool. If any er-                        comments alongside the code lines. Followed by, the LLM reviewer
+    ror message shows up, the error logs along with the corresponding                            confirmed that all these fixes have been addressed by the LLM
+    testbench is provided to the LLM evaluator as a feedback.                                    Programmer. This fixed code again went through the same evaluation
+•   LLM Evaluator critically assesses the errors and testbench to                                process until passed successfully in the second iteration. Sec. IV-B
+    indicate the possible fixes to the programmer.                                               and Table II show the application of multi-role prompting by VeriOpt
+•   Programmer rewrites the code by adding explicit comments to                                  on the RTLLM [3] benchmark to generate functionally correct codes.
+    indicate where it has performed the fixes.
+•   The updated code goes through the review process by the LLM
+    Reviewer to ensure all the error fixes analyzed by LLM Evaluator                             B. RQ2: PPA-Aware In-Context Learning
+    have been addressed.                                                                           VeriOpt enables designer trust in the AI-generated code. While
+•   The fixed code then goes through the same feedback loop until the                            naive code-generation solutions might produce ‘correct’ answers that
+    successful execution of a functionally correct code.                                         contain hidden or extraneous logic (i.e., redundant/suboptimal code),
+Adding comments to the fixed code by LLM Programmer and LLM                                      our system fosters quality Verilog generation by optimizing for PPA.
+                                                                                   requires very few training examples to get a prototype working,
+           Contextual Learning Documents                                           and the natural language interface is intuitive even for non-experts.
+               High Level Natural Language                                         Several challenges are imposed while building PPA-aware domain-
+               Estimation Equation in VLSI                                         specific capabilities in developing Verilog code as described in
+                                             Academic Online Example Books
+               RT Level Optimization          Papers Articles Codes                Sec. III-B1. VeriOpt addressed these challenges in its contextual
+                                                                                   learning strategies as follows.
+                                                                                    S1 VeriOpt has chosen the in-context learning (ICL) contents such
+                 Power                    Performance                  Area
+               Optimization               Optimization             Optimization    a way that those are high-level natural languages easy for LLM to
+       Power   Techniques                  Techniques              Techniques      understand. For example, estimating code timing delays by static
+       •    Clock Gating          •    Pipelining           •   Resource Sharing   timing analysis methods (using technology libraries and timing
+       •    Power Gating          •    Retiming             •   FSM Encoding       graphs) would have been quite difficult for LLM to evaluate the
+       •    Operand Isolation     •    Loop Unrolling       •   Logic
+                                                                                   RTL code performance. However, VeriOpt provides timing context
+       •    Register Update       •    Logical Effort           Consolidation
+            Suppression           •    Data Forwarding      •   Register           by infusing the fundamentals of parasitic delay estimation techniques
+       •    Conditional                and Bypassing            Optimization       regularly followed in VLSI concepts [29], making it easier for LLM
+            accumulation          •    Path Restructuring   •   Technology
+                                                                Mapping
+                                                                                   to comprehend. Nonetheless, all the PPA enhancement techniques
+                                                                                   utilized is ICL, are of architectural or coding paradigms based at RT-
+                                LARGE LANGUAGE MODELS
+                                                                                   level. For example, pipelining is an RT-level exclusive performance
+                                                                                   enhancement approach which can not be applied in the gate-level.
+                                                                                    S2 PPA optimization has trade-offs in balancing power, performance
+Fig. 5: In-context learning for PPA optimization by VeriOpt. We leverage
+domain-specific knowledge [29]—including power, performance, and delay             and area metrics. Based on the cost, speed and energy constraints of
+estimation equations, PPA optimization strategies, and example code snip-          different hardware designs, it is crucial for LLMs to be aware of
+pets [34]—to infuse PPA-awareness into the LLM.                                    different optimization techniques, their scopes, and constraints for
+The following subsections discuss challenges with generating PPA-                  various RTL design structure. To address this challenge, we chose
+aware code generation by LLM and how our VeriOpt address this.                     several PPA optimization techniques, as shown in Fig. 5, to meet
+                                                                                   specific design goal. Our techniques include but not limited to -
+   1) Challenges in Fusing PPA-awareness to LLM: As discussed in
+Sec. II-A and II-C, enabling LLMs for PPA-aware code generation                    Power optimized: Clock gating, power Gating, operand isolation,
+remains non-trivial. Fundamentally, LLMs are trained as sequence                   register update suppression, conditional accumulation.
+predictors and lack intrinsic reasoning or domain-specific optimiza-               Performance optimized: Pipelining, register retiming, loop un-
+tion capabilities unless explicitly guided. To fully appreciate the                rolling, logical effort, path restructuring.
+problem space, we first identify the challenges in building PPA-aware              Area optimized: Resource sharing, FSM state encoding, logic con-
+Verilog code generation capability within LLM.                                     solidation, register optimization, technology mapping.
+                                                                                      For each technique, we provide LLM relevant content from liter-
+ C1 LLMs lack intrinsic capabilities to quantify PPA metrics from
+                                                                                   ature, such as, VLSI books [29], corresponding examples in Verilog
+code alone [22, 23]. Unlike human designers who interpret synthesis
+                                                                                   codes [34, 37], online available articles from different vendors in-
+reports or tool feedback, LLMs operate purely on textual patterns.
+                                                                                   cluding real-life application [38, 39] and academic papers of different
+ C2 LLMs must pinpoint opportunities for improvement by analyzing
+                                                                                   authors [40–43].
+the structure of the generated code [22, 23], e.g., deciding whether
+                                                                                    S3 Since LLMs lack the capability to quantify PPA metrics from the
+clock gating or resource sharing is beneficial without compromising
+                                                                                   Verilog code alone, in VeriOpt we provide the synthesis report of the
+the functionality. As discussed in Sec. II-B, context-dependent analy-
+                                                                                   base Verilog code that we intend to optimize. The synthesis report
+sis is critical as each design may require a combination of techniques.
+                                                                                   consists of the following design metrics - (power) the dynamic and
+ C3 Optimizing PPA at RTL is inherently difficult [25] due to the                  leakage power, cell internal and net switching power; (area) cell area
+lack of physical implementation details, such as, routing delays, cell             and design area, combinational and sequential area; (timing) critical
+sizes, whereas, LLMs can only generate behavioral RTL codes.                       path length, critical path slack, total negative slack and levels of
+ C4 LLMs must apply RTL optimization paradigms discussed in                        logic. By analyzing these synthesis metrics, LLM interprets the PPA
+Sec. II-B, such as, pipelining, loop unrolling, or low-power arithmetic            efficiency of the base design and the possible scopes for improvement.
+in a way that balances multiple objectives [35]. No single technique
+is universally optimal across all hardware modules, which demands                  S4 With all the comprehendible knowledge of various PPA tech-
+nuanced decision-making about transformations that serve best.                     niques and base design synthesis metric reports, VeriOpt can effi-
+ C5 Designers express PPA intent in high-level natural language (e.g.,             ciently analyze the design to choose the best optimization strategies.
+minimize power while meeting 500MHz timing). Translating this                      First it analyzes the RTL structure, whether it is a fully combinational
+to RTL requires mapping abstract constraints to microarchitectural                 circuit or sequential, type of sequential block (e.g. iterative shift
+transformations (e.g., power gating, resource sharing), preserving cor-            and add operation), reset structure, core logic involved in the code,
+rectness while applying optimizations, a task demanding hardware-                  number of operands, registers, control signals, any pipelining stages
+specific reasoning beyond token prediction [24].                                   etc. Based on the understanding of the RTL structure, it suggests the
+   The following Sec. III-B2 explains how VeriOpt addresses these                  best applicable techniques to optimize power consumption, timing
+challenges by contextual learning.                                                 delay and area utilization. VeriOpt can also adopt a combination of
+   2) Contextual Learning Strategies by VeriOpt: In-context learning               different PPA optimization techniques to get the best possible result.
+is a way to guide language models to learn tasks given only a                         Fig. 5 presents the summary of VeriOpt’s in-context learning strate-
+few examples allowing users to quickly build models for a new                      gies, providing selected RT-level optimization techniques in terms of
+use case without going through expensive and time-consuming fine-                  power, performance, and area with documents from VLSI books [29],
+tuning and storing new parameters for each task [36]. It typically                 online articles [38, 39], academic paper [40–43] with corresponding
+          (a) Functionally Correct Baseline design                (b) Base Design Structure Analysis                    (c) Timing Optimized Design                          (d) Power Optimized Design                   (e) Area Optimized Design
+ module full_adder_16bit (                                                                                                                                                                                        module
+   input wire [15:0] a, // First 16-bit operand             🧠 Design Analysis:                                module cla_4bit (                               module full_adder_16bit_leakage_opt (
+                                                                                                                input [3:0] a, b,                               input wire [15:0] a,                              full_adder_16bit_behav_area (
+   input wire [15:0] b,// Second 16-bit operand             - Implements a classic ripple carry adder using
+ … … … … … );                                                                                                   output [3:0] sum,                               input wire [15:0] b,                                input [15:0] a,
+                                                            generate loop.                                                                                    … … … … …);                                           input [15:0] b,
+ // Step 1: Internal carry chain declaration                                                                  … … … … …);
+                                                            - Carry propagates from LSB to MSB → long         assign g = a & b;                               wire [15:0] gated_a, gated_b;                         input      cin,
+ wire [16:0] carry;
+ // carry[0] = cin, carry[16] = final carry-out
+                                                            combinational path.                               assign p = a ^ b;                               wire               gated_cin;                         output [15:0] sum,
+ // Step 2: Set initial carry input                         - Fully combinational: no clocked logic →         assign c[0] = cin;                              // Operand isolation & zero toggling                  output      cout
+ assign carry[0] = cin;                                     single-cycle add.                                 assign c[1] = g[0] | (p[0] & c[0]);             //under idle conditions
+                                                                                                                                                                                                                  );
+ // Step 3: Generate sum and carry bits                                                                       assign c[2] = g[1] | (p[1] & c[1]);             assign gated_a = enable ? a : 16'b0;
+ genvar i;                                                                                                    ……………….                                         assign gated_b = enable ? b : 16'b0;
+                                                            🔍 Observations:                                                                                   assign gated_cin = enable ? cin : 1'b0;               assign {cout, sum} = a + b + cin;
+ generate                                                                                                     assign sum = p ^ c[3:0];
+   for (i = 0; i < 16; i = i + 1) begin : full_adder_loop   Design is small and efficient, but:               assign cout = c[4];                             ..................                                  endmodule
+   // Sum calculation for bit i                             - Critical path is long due to ripple delay.      ......................                          generate
+   assign sum[i] = a[i] ^ b[i] ^ carry[i];                  - Zero pipelining or logic flattening → poor      endmodule                                         for (i = 0; i < 16; i = i + 1) begin : add_loop
+                                                                                                                                                                   wire a_xor_b = gated_a[i] ^ gated_b[i];               Total Cell Area (um2)    77.26
+
+
+
+
+                                                                                                                                                                                                                  Area
+   // Carry calculation for bit i+1                         performance for high-frequency targets.
+   assign carry[i+1] = (a[i] & b[i]) | (a[i] & carry[i])    - All logic toggles simultaneously → power        module cla_16bit (                                   wire a_and_b = gated_a[i] & gated_b[i];               Total Net Area (um2)     82.64
+ | (b[i] & carry[i]);                                                                                         input [15:0] a, b,                                   // Local sum and carry calculation
+                                                            can spike under high activity.
+   end                                                                                                        ....................... );                      with
+   endgenerate                                                                                                ....................                                 //minimal leakage logic                          (f) PPA Overhead by VeriOpt
+   // Step 4: Final carry-out assignment                    ✅ Optimization Recommendation                     // Carry-lookahead logic for blocks                  assign sum[i] = a_xor_b ^ carry[i];
+ assign cout = carry[16];                                   Speed                                             assign C[1] = G[0] | (P[0] & C[0]);                  assign carry[i+1] = a_and_b |(a_xor_b &
+                                                                                                              ...................                             carry[i]);
+ endmodule                                                  ➤ Replace ripple adder with Carry Lookahed
+                                                                                                              // CLA blocks                                     end
+                                                            adder (CLA) or Carry Select Adder                                                                 endgenerate
+                 Levels of Logic                32.00                                                         cla_4bit CLA0 (a[3:0], b[3:0], C[0],
+    Timing
+
+
+
+
+                                                            ➤ Pipeline intermediate stages                    sum[3:0], , P[0], G[0]);
+                 Critical Paths Length           5.77                                                         cla_4bit CLA1 (a[7:4], b[7:4], C[1],            assign cout = carry[16];
+                                                            Power                                             sum[7:4], , P[1], G[1]);                        endmodule
+                 Cell Internal Power            16.33       ➤ Apply operand isolation (mask unused ops)
+    Power (uW)
+
+
+
+
+                                                                                                              .................
+                 Net Switching Power             3.28       ➤ Use clock gating if made sequenti               endmodule
+                 Total Dynamic Power            19.62                                                                                                                      Cell Internal Power             6.84
+
+
+
+
+                                                                                                                                                              Power (uW)
+                 Cell Leakage Power           236.33        Area                                                                                                           Net Switching Power             1.60
+                                                            ➤ Share resources in time-multiplexed                      Levels of Logic                12.00
+
+
+
+
+                                                                                                              Timing
+                 Total Cell Area              187.05                                                                                                                       Total Dynamic Power             8.43
+    Area
+
+
+
+
+                                                            version
+                 Total Net Area               202.13                                                                   Critical Paths Length           2.40                Cell Leakage Power             91.67
+
+Fig. 6: VeriOpt generated PPA optimized designs. (a) A functionally correct but PPA un-optimized baseline design developed by multi-role LLM from
+Sec. III-A, (b) VeriOpt analyzes the design structure, synthesis report and suggests PPA optimization techniques, (c) timing, (d) power, (e) area optimized
+design along with their corresponding synthesis reports, (f) PPA improvement by VeriOpt across all the metrics.
+
+example codes in Verilog [34, 37]. All these contents are documented                                                            on the widely accepted RTLLM [3] benchmarks to understand its
+in high-level natural language, with estimation equations in scope for                                                          effectiveness in generating optimal Verilog codes.
+RT-level.
+                                                                                                                                                                IV. E XPERIMENTAL R ESULTS
+   3) A Case Study with VeriOpt PPA Optimization: Fig. 6 shows a
+practical application of the PPA optimization technique on a full 16-                                                             In this section, we present the experimental setup, evaluation
+bit adder code from RTLLM benchmark [3] utilizing VeriOpt. The                                                                  metrics, and perform functional and PPA evaluation of VeriOpt.
+                                                                                                                                A. Experimental Setup
+baseline Verilog code and optimized code in terms of power, timing
+and area is presented in the figure for providing a clear picture of                                                               1) Baselines and Benchmarks: In this study, we use RTLLM [3]
+the implementation outcomes.                                                                                                    benchmark as our evaluation dataset which contains 29 designs of
+                                                                                                                                various categories and complexity levels. VeriOpt’s performance in
+•    First, we provide the in-context learned LLM with the functionally                                                         functional Verilog code generation is compared with other methods,
+     correct baseline code of the full 16-bit adder which was designed                                                          such as, Thakur et. al. [2], RTLCoder [5] and RTLLM’s Self-
+     by the multi-role LLMs framework described in Sec. III-A.                                                                  Planning [3]. We also present some other baseline LLM results of
+•    Along with the Verilog code, the synthesis report consisting of                                                            GPT-3.5, GPT-4, and StarCoder.
+     power, timing and area metrics are provided as shown in Fig. 6(a).                                                            2) Evaluation Metrics: We focus on two main evaluation metrics
+     It helps VeriOpt to better understand the PPA status of the func-                                                          based on our two research questions we emphasized previously.
+     tionally correct but not optimal baseline code.                                                                            RQ1: For evaluating the functional success rate of VeriOpt generated
+•    Next, VeriOpt carefully analyzes the RTL code structure and the                                                            RTL code, first we check the syntactical correctness of the code. The
+     synthesis report. Based on the analysis, it illustrates its observation                                                    syntax-wise correct codes are evaluated against RTLLM’s [3] golden
+     of the design inefficiencies and possible scopes of improvement in                                                         testbench for functionality test. The designs successfully meeting all
+     terms of power, performance, and area as shown in Fig. 6(b).                                                               the test cases of RTLLM’s testbench are considered as functionally
+•    After identifying the design’s structure and inefficiencies, VeriOpt                                                       ‘pass’ otherwise a ‘fail’. All the other benchmarks and baselines
+     recommends different enhancement techniques to optimize for                                                                LLMs are evaluated in the same criteria for a fair evaluation.
+     power, timing delay and area. It can be noticed from Fig. 6(b),                                                            RQ2: With a view to developing high quality RTL code, we evaluate
+     for this full 16-bit adder design, VeriOpt recommends - operand                                                            PPA optimized designs by VeriOpt with the functionally correct base
+     isolation and clock gating technique for power optimization; re-                                                           design in the previous step before optimization. We individually
+     placing ripple adder with carry look ahead adder and pipelining for                                                        evaluate every design for power, performance and area enhancement
+     timing optimization; and resource sharing for area optimization.                                                           compared to the base design. From the synthesis report, we mainly
+•    By applying these techniques suggested by VeriOpt, we can gener-                                                           focus on dynamic power, leakage power, critical path length, critical
+     ate three different - power-optimized, timing-optimized, and area-                                                         path slack, cell area, and design area as PPA metrics for evaluation.
+     optimized designs as shown in Fig. 6(c), (d), and (e), respectively                                                           3) LLM and EDA Tools: VeriOpt leverages OpenAI’s state-of-
+     along with their synthesis reports in the bottom. The PPA overhead                                                         thre-art (SOTA) GPT-4o model for multi-role prompting and in-
+     (%) achieved by VeriOpt is also presented in a graph in Fig. 6(f)                                                          context learning based PPA optimization. For syntax and functionality
+     showing the significant reduction in all the corresponding metrics                                                         verification, we use Icarus Verilog EDA tool. To synthesize designs
+     - 58.7% cell area, 59.11% design area, 57.03% dynamic power,                                                               for PPA metrics evaluation, we employ Synopsys Design Compiler.
+     61.21% leakage power and 58.4% critical path length.                                                                       B. RQ1: Functionality Evaluation and Analysis
+In Sec. IV-C and Table III of the following section, we apply this                                                                 Table II presents the functionality evaluation of VeriOpt’s multi-
+in-context learning-based PPA-aware prompting approach of VeriOpt                                                               role prompting technique. Our experimental result shows that VeriOpt
+TABLE II: Comparison on functionally correct code generation by existing works and {VeriOpt} on RTLLM benchmarks [3] with success rate of each method
+mentioned in the bottom row. The functionally passed cases are marked ✓ and × otherwise. The syntactically failed cases are marked “-”.
+Design           GPT-3.5 GPT-4 Thakur et al. StarCoder RTLCoder-Mistral-4bit RTLCoder-Mistral RTLLM GPT-3.5 RTLLM GPT-4 VeriOpt
+accu               ✓      ✓         -            -             ×                   ×               ✓            ✓          ✓
+adder 8bit         ✓      ✓         -            -             ✓                   ✓               ✓            ✓          ✓
+adder 16bit        ×      ✓        ✓             -              -                  ×               ✓            ✓          ✓
+adder 32bit        ×      ×         -            -             ×                   ×               ✓            ×          ✓
+adder 64bit        ×      ×         -            -             ×                   ×               ×            ×          ✓
+multi 8bit         ×      ×         -            -             ✓                   ✓               ×            ×          ✓
+multi 16bit        -      ✓        ✓             -             ×                   ✓               ✓            ✓          ✓
+multi pipe 4bit    -      ✓         -            ✓             ×                   ×               ×            ×          ✓
+multi pipe 8bit    -      ×         -            ✓              -                  ×               ×            ✓          ✓
+div 8bit           -       -        -            -             ×                   ×               ×             -         ×
+div 16bit          -      ×         -            -              -                  -               ✓            ×          ✓
+JC counter         ✓      ✓        ×             ×             ✓                   ✓               ✓            ✓          ✓
+right shifter      ✓      ✓        ✓             -             ✓                   ✓               -            ✓          ✓
+mux                -      ✓        ✓             -             ✓                   ✓               ×            ✓          ✓
+counter 12         ✓      ✓        ×             ×             ✓                   ✓               ✓            ✓          ✓
+freq div           ×      ×        ×             -             ✓                   ✓               ×            ✓          ✓
+signal generator   ✓      ✓         -            ×             ×                   ×               ✓            ✓          ✓
+serial2parallel    ✓      ✓         -            ×             ×                   ×               ✓            ✓          ✓
+parallel2serial    ×      ×         -            -             ×                   ✓               ×            ×          ×
+pulse detect       ×      ×        ×             -             ×                   ×               ×            ×          ×
+edge detect        ✓      ✓        ×             -             ✓                   ✓               ✓            ✓          ✓
+FSM                ×      ×        ×             -             ×                   ×               ×            ×          ✓
+width 8to16        ✓      ✓         -            ✓             ✓                   ✓               ✓            ✓          ✓
+traffic light      ×      ✓         -            -             ✓                   ✓               ×            ✓          ×
+calendar           -      ×         -            -             ×                   ×               ✓            ✓          ✓
+RAM                -       -       ✓             ✓             ✓                   ✓               -            ✓          ✓
+asyn fifo          -       -        -            -              -                  ×               ×             -         ✓
+ALU                -      ×         -            -             ×                   ×               -            ✓          ✓
+PE                 ✓      ✓        ×             ✓             ✓                   ✓               ✓            ✓          ✓
+Success Rate      10/29   15/29      5/29         5/29              12/29                  14/29              14/29             19/29        25/29
+
+successfully passed 25 out of 29 test scenarios of the RTLLM bench-         negative values in the table due to the trade-offs in the nature of
+mark. Our framework clearly outperforms baseline LLMs (GPT-4                the design. For instance, while decreasing dynamic power, leakage
+passed 15 out of 29), and other LLM-based Verilog code generation           power increased in the multi pipe 8-bit and signal generator. A 50%
+methods, such as, RTLCoder [5] (12/29), Thakur at al. [2] (5/29), and       deterioration in the right shifter’s critical path slack is due to its
+RTLLM’s Self-Planning [3] (19/29). Also VeriOpt generates 100%              marginal primary slack of −0.02.
+syntactically correct codes. The result indicates that VeriOpt - 1)            Fig. 7 is showing the overall improvement in circuit performance
+can successfully generate functionally correct code outperforming           considering different PPA trade-offs. VeriOpt optimized designs
+the existing methods with the highest success rate (RTLLM’s Self-           achieves improvement in almost all the metrics to reduce power, area
+Planning [3]), 2) possesses the robustness of decomposing natural           and timing which resulted in overall improvement of the design. For
+language description into comprehendible implementation steps with-         all the trade offs among power-vs-time, power-vs-area and area-vs-
+out even involving expensive pre-training or fine-tuning [1, 2, 5, 18].     time in Fig. 7, the optimized designs achieved lower values than
+The debugging in feedback loop by fixing one/two implementation             the baseline designs. Which indicates the designer’s goal to reduce
+step only with explicit comments in the code makes it achievable and        power, area and delay is achieved since the graph is showing the
+successful. These results reflect our findings for RQ1 and efficiency       optimized designs are tending to zero compared to their baseline
+of VeriOpt in functional Verilog code generation.                           designs. These results reflect the efficiency of VeriOpt in PPA-aware
+                                                                            code generation. 1) It can successfully optimize the design in terms of
+C. RQ2: Quality Evaluation and Analysis
+                                                                            power, performance, and area metrics by considering different trade-
+   In Table III we present our results towards high-quality PPA-aware       offs according to design constraints. And suggests the best techniques
+code generation by VeriOpt. VeriOpt applies various PPA optimization        to the designer at RT-level by analyzing the design structure. 2) The
+techniques on the baseline functionally correct codes developed from        in-context learning with appropriate documents in high-level natural
+multi-role LLMs (discussed in Sec. III-A and results in Sec. IV-B) and      language can make LLM significantly capable of generating high-
+generates power, performance and area optimized designs. Table III          quality RTL codes. Our results justify the exploration of RQ2.
+shows that our framework achieves significant improvement across all                     V. D ISCUSSION AND F UTURE D IRECTIONS
+the metrics for every design from RTLLM [3] benchmark. It improved
+up to 75.89% for cell area, 75.84% for design area, 87.96% for                 This section covers the effectiveness of VeriOpt, the improvements,
+dynamic power, and 76.87% for leakage power in JC counter, up to            trade-offs, and the limitations of this work.
+73.23% for critical path length in div 16-bit and 39.44% for critical       A. Effectiveness of VeriOpt
+path slack in multi 16-bit designs. In cases where the baseline design        Our results indicate that VeriOpt overcomes the challenges of
+is a fully combinational circuit, critical path slack is marked as ‘N/A     functionality and PPA optimization in generating Verilog RTL code
+- Not Applicable’. VeriOpt could not obtain improvement in a few            by an LLM. It generates functional RTL code with high success rate
+cases where the design was already optimized, for example, in the           demonstrating its strong potential in automated hardware generation.
+right shifter‘s area and the calendar’s leakage power. There are a few      In terms of PPA awareness, VeriOpt is able to generate optimized
+TABLE III: Comparison of PPA enhancement by VeriOpt on RTLLM Benchmark. A positive value (green) for VeriOpt represents improvement here, where a
+negative value (red) represents the opposite. In cases where the RTLLM benchmark is a combinational design, timing slack is marked a ‘N/A - Not Applicable’.
+                                                 Baseline                                                 VeriOpt Optimized (% Improved)
+     Design
+                      Area (µm2)             Power (µW)               Timing (ns)              Area (%)            Power (%)              Timing (%)
+                      Cell     Design    Dynamic     Leakage     CP length    CP Slack       Cell   Design    Dynamic     Leakage    CP length     CP Slack
+accu                510.07     580.28      118.82        0.78         1.79           -1.5    9.12     7.79        6.69       28.1         12.84        16.66
+adder 8bit           89.46      96.12        8.24        0.07          1.9           N/A    56.82    56.97       51.82      35.09         46.31         N/A
+adder 16bit         187.05     202.13       19.62        0.23         5.77           N/A    58.70    59.11       57.03      61.21         58.40         N/A
+adder 32bit         455.43     513.09       40.54        0.37         3.37           N/A    21.43    21.43       22.08      24.32         41.54         N/A
+adder 64bit        2464.94    2781.26       95.12        2.99          2.6          -2.32    58.9    58.35       12.81      58.86         16.15        17.24
+multi 8bit          657.47     757.24       61.36        0.67         4.84           N/A     1.70     3.96       28.22      -2.97         63.84         N/A
+multi 16bit        2702.82     3209.4      455.11        2.89         3.51          -3.22   11.85    12.38       33.08      10.38         36.18        39.44
+multi pipe 4bit     301.41     341.59       75.75        0.32         0.48           -0.2    18.8     22.4       21.83       3.43         31.25           90
+multi pipe 8bit     938.55    1078.35      152.57        0.99         4.26          -3.97   7.311     8.83       18.94      -5.84          3.05         3.27
+div 16bit           1554.6     1905.1      241.55        1.35        29.11           N/A    37.37    39.32        3.20      12.59         73.23         N/A
+JC counter          467.12      537.8       17.61        0.65         0.51           N/A    75.89    75.84       87.96      76.87         13.72         N/A
+right shifter        61.76      64.61       32.84       0.101         0.33          -0.02       0        0       11.23       8.91             0          -50
+mux                 126.06     133.26        4.03        0.16         0.46           N/A       25    25.31       27.29      20.80         17.39         N/A
+counter 12           54.13      57.48        18.1        0.07         0.85          -0.59   10.33    10.39       32.21       6.94          7.06        11.86
+freq div            165.19     175.03        3.77        0.23         0.39           N/A    22.61    22.63       27.85      22.02          2.56         N/A
+signal generator     128.6     140.52        2.19        0.12         0.53           N/A     1.38     3.18       12.78      -3.36         13.20         N/A
+serial2parallel     210.43     245.68        72.2        0.27         0.91          -0.64   33.57    38.88       33.88      37.04         17.58        23.44
+edge detect          28.72      30.28       11.01        0.04         0.48          -0.18   54.87    54.26       64.12      60.25         52.08            0
+FSM                  75.73      80.09       12.91        0.08         0.86          -0.58   29.52    27.89       85.51      25.30         12.79        22.41
+width 8to16         323.53     383.27       103.1        0.37         0.85          -0.57   15.39    16.46        5.04       7.24          1.17         8.77
+calendar            273.71     319.58        5.02        0.29         0.51           N/A     6.96     7.09       40.24          0             0         N/A
+RAM                 805.13     953.68      199.37        0.92         0.81          -0.51   11.64    13.28       11.62       7.44             0            0
+asyn fifo          2119.31    2487.06       39.73        2.58         1.16           N/A     1.29     1.16        4.12       1.55         59.48         N/A
+ALU                3275.41    3394.05       235.8        2.75         9.81           N/A    29.73    31.35       36.70      34.18          1.94            0
+PE                 5065.34    5904.65        1.45       0.006         2.58          -2.26    2.16     0.23        2.07      -0.16         17.44        19.47
+
+code for nearly all designs, confirming that it is not only capable of
+producing functionally correct RTL but also of tailoring the code for
+specific optimization goals in power, performance, or area, a vital
+metric for hardware design. This dual capability makes it a valuable
+tool for hardware design automation.
+B. Improvements and Trade Offs
+   VeriOpt is already effective in RTL code generation and PPA
+optimization, however, potential future improvements include fine-
+tuning the base LLM on domain-specific RTL datasets and imple-
+menting Retrieval-Augmented Generation (RAG). RAG would allow
+the system to dynamically fetch relevant design and optimization
+knowledge without overloading the prompt, reducing memory usage                Fig. 7: Overall improvement in circuit performance considering PPA trade-
+                                                                               offs between baseline designs and VeriOpt optimized designs
+during inference time, and improving contextual consistency across it-
+erations. Despite these improvements, trade-offs between PPA metrics           strategy where LLM act as planner, programmer, reviewer, and eval-
+are often inevitable. VeriOpt minimizes these compromises by making            uator, VeriOpt ensures transparent, debug-friendly, and functionally
+intelligent optimization decisions. For example, while reducing area           correct RTL code generation. Unlike existing approaches that focus
+typically comes at the cost of performance, VeriOpt attempts to                solely on functional correctness, VeriOpt integrates domain-specific
+preserve performance unless explicitly prompted by the designer.               optimization techniques into the LLM workflow, enabling code gen-
+C. Limitations                                                                 eration that meets industrial standards for power, performance, and
+                                                                               area (PPA). Our experiments across RTLLM benchmarks demonstrate
+   Some limitations of VeriOpt are that models lack real-time access           that VeriOpt outperforms state-of-the-art baselines in both functional
+to synthesis tools, meaning they cannot autonomously validate their            success and PPA efficiency, with up to 88% power reduction, 76%
+optimizations against actual timing or power reports. Instead, all             area saving, and 73% timing improvement. These results underscore
+improvements must be verified externally using tools like Design               the potential of structured LLM workflows in automating and opti-
+Compiler, introducing a manual feedback loop. Additionally, current            mizing hardware design. Future work will explore integrating RAG
+LLMs have fixed context lengths, which makes it difficult to manage            and fine-tuning to further enhance VeriOpt’s capabilities for complex
+larger designs or track iterative changes effectively. So, fine-tuning         system designs. By addressing the limitations of current LLMs in
+and RAG could help with this limitation, so the LLM would not have             functionally correct and PPA efficient code generation, VeriOpt paves
+to retain all this information. However, both fine-tuning and RAG              the way for reliable, AI-driven EDA tools in production environments.
+require high-quality RTL code datasets with annotated PPA reports.
+                             VI. C ONCLUSION
+   This work presented VeriOpt, a novel framework that bridges the
+critical gap between functional correctness and PPA optimization in
+LLM-generation Verilog code. By leveraging a multi-role prompting
+                                   R EFERENCES                                                     hierarchical llm-based verilog generation for scalable chip design,” arXiv preprint
+                                                                                                   arXiv:2412.05393, 2024.
+ [1] S. Thakur, B. Ahmad, H. Pearce, B. Tan, B. Dolan-Gavitt, R. Karri, and S. Garg,        [29]   N. H. Weste and D. Harris, CMOS VLSI design: a circuits and systems perspective.
+     “Verigen: A large language model for verilog code generation,” ACM Transactions               Pearson Education India, 2015.
+     on Design Automation of Electronic Systems, vol. 29, no. 3, pp. 1–31, 2024.            [30]   J. L. Hennessy and D. A. Patterson, Computer architecture: a quantitative ap-
+ [2] S. Thakur, B. Ahmad, Z. Fan, H. Pearce, B. Tan, R. Karri, B. Dolan-Gavitt, and                proach. Elsevier, 2011.
+     S. Garg, “Benchmarking large language models for automated verilog rtl code            [31]   C. E. Leiserson and J. B. Saxe, “Retiming synchronous circuitry,” Algorithmica,
+     generation,” in 2023 Design, Automation & Test in Europe Conference & Exhibition              vol. 6, no. 1, pp. 5–35, 1991.
+     (DATE). IEEE, 2023, pp. 1–6.                                                           [32]   W. Fu, S. Li, Y. Zhao, K. Yang, X. Zhang, Y. Jin, and X. Guo, “A generalize
+ [3] Y. Lu, S. Liu, Q. Zhang, and Z. Xie, “Rtllm: An open-source benchmark for design              hardware debugging approach for large language models semi-syntectic datasets,”
+     rtl generation with large language model,” in 2024 29th Asia and South Pacific                Authorea Preprints, 2024.
+     Design Automation Conference (ASP-DAC). IEEE, 2024, pp. 722–727.                       [33]   J. Wei, X. Wang, D. Schuurmans, M. Bosma, F. Xia, E. Chi, Q. V. Le, D. Zhou
+ [4] K. Chang, Y. Wang, H. Ren, M. Wang, S. Liang, Y. Han, H. Li, and X. Li,                       et al., “Chain-of-thought prompting elicits reasoning in large language models,”
+     “Chipgpt: How far are we from natural language hardware design,” arXiv preprint               Advances in neural information processing systems, vol. 35, pp. 24 824–24 837,
+     arXiv:2305.14019, 2023.                                                                       2022.
+ [5] S. Liu, W. Fang, Y. Lu, Q. Zhang, H. Zhang, and Z. Xie, “Rtlcoder: Outperforming       [34]   A synthesizable 16bit microcontroller core, “https://github.com/olgirard/openmsp430/
+     gpt-3.5 in design rtl generation with our open-source dataset and lightweight                 tree/master/core/rtl/verilog,” openmsp430, 2018.
+     solution,” arXiv preprint arXiv:2312.08617, 2023.                                      [35]   B. Li, Z. Di, Y. Yang, H. Qian, P. Yang, H. Hao, K. Tang, and A. Zhou,
+ [6] K. Tasnia and S. Rahman, “Opl4gpt: An application space exploration of optimal                “It’s morphing time: Unleashing the potential of multiple llms via multi-objective
+     programming language for hardware design by llm,” in Proceedings of the 30th                  optimization,” arXiv preprint arXiv:2407.00487, 2024.
+     Asia and South Pacific Design Automation Conference, 2025, pp. 981–987.                [36]   J. Li, C. Tao, J. Li, G. Li, Z. Jin, H. Zhang, Z. Fang, and F. Liu, “Large
+ [7] K. Xu, J. Sun, Y. Hu, X. Fang, W. Shan, X. Wang, and Z. Jiang, “Meic: Re-thinking             language model-aware in-context learning for code generation,” ACM Transactions
+     rtl debug automation using llms,” arXiv preprint arXiv:2405.06840, 2024.                      on Software Engineering and Methodology, 2023.
+ [8] Z. Pei, H.-L. Zhen, M. Yuan, Y. Huang, and B. Yu, “Betterv: Controlled verilog         [37]   Intel®High Level Synthesis Compiler Pro Edition: Best Practices Guide,
+     generation with discriminative guidance,” arXiv preprint arXiv:2402.03375, 2024.              “https://www.intel.com/content/www/us/en/docs/programmable/683152/21-
+ [9] M. Liu, et al., “Chipnemo: Domain-adapted llms for chip design,” arXiv preprint               3/example-loop-pipelining-and-unrolling.html,” Intel, 2021.
+     arXiv:2311.00176, 2023.                                                                [38]   “https://docs.amd.com/r/2024.1-English/ug901-vivado-synthesis,        author=Vivado
+[10] Y. Tsai, M. Liu, and H. Ren, “Rtlfixer: Automatically fixing rtl syntax errors with           Design Suite User Guide: Synthesis (UG901), organization=AMD, year=2024.”
+     large language models,” arXiv preprint arXiv:2311.16543, 2023.                         [39]   The Ultimate Guide to Power Gating, “https://anysilicon.com/power-gating/,”
+[11] S. Qiu, B. Tan, and H. Pearce, “Explaining eda synthesis errors with llms,” arXiv             anysilicon, 2025.
+     preprint arXiv:2404.07235, 2024.                                                       [40]   L. Yuan and G. Qu, “Fsm re-engineering for low power state encoding,” Proceed-
+[12] R. Zhong, X. Du, S. Kai, Z. Tang, S. Xu, H.-L. Zhen, J. Hao, Q. Xu, M. Yuan,                  ings International Workshop on Logic Synthesis, 2004.
+     and J. Yan, “Llm4eda: Emerging progress in large language models for electronic        [41]   N. Srinivasana, N. Prakasha, S. S. Lakshmi.Ga, and B. T. Sundari, “Power reduction
+     design automation,” arXiv preprint arXiv:2401.12224, 2023.                                    by clock gating technique,” Elsevier, 2015.
+[13] X. Yao, Y. Wang, X. Li, Y. Lian, R. Chen, L. Chen, M. Yuan, H. Xu, and                 [42]   L. Song, K. Kavi, and R. Cytron, “An unfolding-based loop optimization technique,”
+     B. Yu, “Rtlrewriter: Methodologies for large models aided rtl code optimization,” in          International Workshop on Software and Compilers for Embedded Systems, 2003.
+     Proceedings of the 43rd IEEE/ACM International Conference on Computer-Aided            [43]   V. Salauyou and W. Bułatow, “Optimized sequential state encoding methods for
+     Design, 2024, pp. 1–7.                                                                        finite-state machines in field-programmable gate array implementations,” applied
+[14] Y. Wei, Z. Huang, H. Li, W. W. Xing, T.-J. Lin, and L. He, “Vflow: Discovering op-            sciences, 2024.
+     timal agentic workflows for verilog generation,” arXiv preprint arXiv:2504.03723,
+     2025.
+[15] Y. Zhang, Z. Yu, Y. Fu, C. Wan, and Y. C. Lin, “Mg-verilog: Multi-grained
+     dataset towards enhanced llm-assisted verilog generation,” in 2024 IEEE LLM Aided
+     Design Workshop (LAD). IEEE, 2024, pp. 1–5.
+[16] A. Nakkab, S. Q. Zhang, R. Karri, and S. Garg, “Rome was not built in a single
+     step: Hierarchical prompting for llm-based chip design,” in Proceedings of the
+     2024 ACM/IEEE International Symposium on Machine Learning for CAD, 2024,
+     pp. 1–11.
+[17] W. Sun, B. Li, G. L. Zhang, X. Yin, C. Zhuo, and U. Schlichtmann, “Paradigm-
+     based automatic hdl code generation using llms,” arXiv preprint arXiv:2501.12702,
+     2025.
+[18] B. Wang, Q. Xiong, Z. Xiang, L. Wang, and R. Chen, “Rtlsquad: Multi-agent based
+     interpretable rtl design,” arXiv preprint arXiv:2501.05470, 2025.
+[19] C.-T. Ho, H. Ren, and B. Khailany, “Verilogcoder: Autonomous verilog coding
+     agents with graph-based planning and abstract syntax tree (ast)-based waveform
+     tracing tool,” arXiv preprint arXiv:2408.08927, 2024.
+[20] K. Chang, K. Wang, N. Yang, Y. Wang, D. Jin, W. Zhu, Z. Chen, C. Li, H. Yan,
+     Y. Zhou et al., “Data is all you need: Finetuning llms for chip design via
+     an automated design-data augmentation framework,” in Proceedings of the 61st
+     ACM/IEEE Design Automation Conference, 2024, pp. 1–6.
+[21] Y. Yang, F. Teng, P. Liu, M. Qi, C. Lv, J. Li, X. Zhang, and Z. He, “Haven:
+     Hallucination-mitigated llm for verilog code generation aligned with hdl engineers,”
+     arXiv preprint arXiv:2501.04908, 2025.
+[22] C. Guo, F. Cheng, Z. Du, J. Kiessling, J. Ku, S. Li, Z. Li, M. Ma, T. Molom-Ochir,
+     B. Morris et al., “A survey: Collaborative hardware and software design in the era
+     of large language models,” IEEE Circuits and Systems Magazine, vol. 25, no. 1,
+     pp. 35–57, 2025.
+[23] W. Fang, J. Wang, Y. Lu, S. Liu, Y. Wu, Y. Ma, and Z. Xie, “A survey of circuit
+     foundation model: Foundation ai models for vlsi circuit design and eda,” arXiv
+     preprint arXiv:2504.03711, 2025.
+[24] L. Chen, Y. Chen, Z. Chu, W. Fang, T.-Y. Ho, R. Huang, Y. Huang, S. Khan, M. Li,
+     X. Li et al., “Large circuit models: opportunities and challenges,” Science China
+     Information Sciences, vol. 67, no. 10, p. 200402, 2024.
+[25] S. Gandham, J. Walston, S. Samanta, L. Yin, H. Zheng, M. Lin, and S. Diamantidis,
+     “Circuitseer: Rtl post-pnr delay prediction via coupling functional and structural
+     representation,” in Proceedings of the 43rd IEEE/ACM International Conference
+     on Computer-Aided Design, 2024, pp. 1–9.
+[26] M. Akyash and H. Mardani Kamali, “Simeval: Investigating the similarity obstacle
+     in llm-based hardware code generation,” in Proceedings of the 30th Asia and South
+     Pacific Design Automation Conference, 2025, pp. 1002–1007.
+[27] M. DeLorenzo, A. B. Chowdhury, V. Gohil, S. Thakur, R. Karri, S. Garg, and
+     J. Rajendran, “Make every move count: Llm-based high-quality rtl code generation
+     using mcts,” arXiv preprint arXiv:2402.03289, 2024.
+[28] J. Tang, J. Qin, K. Thorat, C. Zhu-Tian, Y. Cao, C. Ding et al., “Hivegen–
+

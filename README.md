@@ -1,20 +1,54 @@
 # molchip_eda — AI4EDA 论文深度解读与开源索引
 
-> 📚 **169 篇论文深度讲解** · 161 个论文目录 · 主索引 + 增量清单 + 点击直达
+## 2026-09-20 RTL 生成问题证据扩展
+
+新增 **12 篇 PDF、英文正文与定向研读**，复核已有 **18 篇**，合成 30 篇工作对照。重点区分真实问题、已有解决方案、反例和尚未成立的推论。
+
+- [RTL 生成与 PPA：30 篇交叉研读与问题证据](RTL生成与PPA_30篇交叉研读与问题证据_20260920.md)
+- [新增来源与固定版本](RTL生成专题_新增来源清单_20260920.json) · [既有 18 篇复核](RTL生成专题_既有18篇复核_20260920.md)
+- [原始 RTL/规格/测试工件核对](RTL生成专题_证据工件_20260920/README.md) · [检索与核验记录](RTL生成专题_检索与核验记录_20260920.md)
+
+新增论文：VeriCoder、VeriThoughts、VeriContaminated、RTL-BenchMT、LLM-FSM、SeqFeed、HORIZON、GateTruth、IncreRTL、TimingMetamorphosis、VeriBToT、VeriOpt。下方历史统计保留原整理日期口径，不代表本轮新增后的总数。
+
+
+> 📚 **183 篇论文深度讲解** · 175 个论文目录 · 主索引 + 增量清单 + 全流程精选扩充
 > 🗓️ 最近整理：2026-08-19
-> 📖 导航：[00-总索引.md](00-总索引.md) · [论文增量整理清单_20260819.md](论文增量整理清单_20260819.md) · 校验：`python3 _校验.py`（169 个文件）
+> 📖 导航：[00-总索引.md](00-总索引.md) · [论文增量整理清单_20260819.md](论文增量整理清单_20260819.md) · 校验工具：`python3 _校验.py`
 
 ---
 
 ## 30 秒速览
 
-本仓库为 AI4EDA（AI for Electronic Design Automation）领域 **169 篇论文** 提供深度技术解读。其中主分类表覆盖 119 篇，其余 50 篇通过增量清单统一导航。
+本仓库为 AI4EDA（AI for Electronic Design Automation）领域 **183 篇论文** 提供技术解读。其中原主分类表覆盖 119 篇、历史增量去重后补充 50 篇；本次再增加 14 篇架构、HLS、模拟、物理设计、DFT 与跨阶段精选论文。
 
 - **一篇论文 = 一份 `论文深度讲解.md`**，按 12 节骨架组织
 - **完整解读采用**：一句话定位 → EDA 17 阶段映射 → 输入/输出样例 → 方法架构 ASCII 图 → 公式推导 → 实验数据 → 创新点 → 缩写表 → 芯片流程关系 → 讨论局限 → 复现信息 → 一分钟复述
 - **想快速判断一篇论文是否与你相关**：读第 1 节「一句话定位」（30 秒）+ 第 2 节「EDA 阶段映射」（确认它落在芯片流程哪一段）
 
-当前机器校验结果为 **143 份完全通过、26 份待完善**；待完善项主要是早期增量讲解的章节完整度和输入/输出例子，不代表论文真实性存疑。
+历史 169 份讲解曾按十二节/17 阶段格式校验为 **143 份通过、26 份待完善**。该脚本只检查结构与排版，不验证论文真实性、会议、数字或开源状态；本次 14 篇采用“原论文问题—方法—实验—局限—复现”的证据导向结构，不再强行用 17 阶段覆盖率衡量论文价值。
+
+---
+
+## 2026-08-19 全流程精选扩充（14 篇）
+
+这些逐篇深读只解释原论文。跨论文周报和个人研究 Idea 另存于本地私有区，不混入原论文贡献。
+
+| 流程/方向 | 论文 | 会议或状态 | 开源入口 |
+|---|---|---|---|
+| 架构 DSE | [ArchGym](ArchGym/论文深度讲解.md) | ISCA 2023 | 代码与数据公开 |
+| HLS benchmark | [HLSyn](HLSyn/论文深度讲解.md) | NeurIPS 2023 Datasets & Benchmarks | 代码与数据公开 |
+| HLS QoR/DSE | [HARP](HARP/论文深度讲解.md) | ICCAD 2023 | 代码与数据公开 |
+| 模拟 sizing benchmark | [AnalogGym](AnalogGym/论文深度讲解.md) | ICCAD 2024 | 代码与开放仿真路径 |
+| PVT/Pareto sizing | [PPAAS](PPAAS/论文深度讲解.md) | ICCAD 2025 | 代码与运行脚本公开 |
+| Floorplanning | [FloorSet](FloorSet/论文深度讲解.md) | ICCAD 2024 / ICCAD 2026 Contest 数据基础 | 数据、代码、exact evaluator |
+| 时序预测 | [PreRoutGNN](PreRoutGNN/论文深度讲解.md) | AAAI 2024 | 代码、checkpoint 与数据入口 |
+| 模拟版图数据 | [OSIRIS](OSIRIS/论文深度讲解.md) | ICLR 2026 | 数据公开；成熟度待实跑审计 |
+| 计算光刻 | [LithoBench](LithoBench/论文深度讲解.md) | NeurIPS 2023 Datasets & Benchmarks | 代码、数据与模拟器入口 |
+| 跨阶段调参 | [FlowTuner](FlowTuner/论文深度讲解.md) | ICCAD 2021 | 未找到完整官方实现 |
+| 多目标调参 | [RankTuner](RankTuner/论文深度讲解.md) | ICCAD 2024 | 未找到完整官方实现 |
+| 跨阶段数据 schema | [EDA-Schema-V2](EDA-Schema-V2/论文深度讲解.md) | arXiv 2026 | schema、代码与数据入口 |
+| DFT/TPI | [DeepTPI](DeepTPI/论文深度讲解.md) | ITC 2022 | 代码与数据公开 |
+| Offline placement | [ChiPFormer](ChiPFormer/论文深度讲解.md) | ICML 2023 | 代码与数据公开 |
 
 ---
 
@@ -37,7 +71,7 @@
 | 9 | [MAGE](MAGE/论文深度讲解.md) | **ICCAD 2024** | ✅ | RTL 生成 | 多 Agent 协作 RTL 生成，不训练模型，仿真反馈迭代修复 |
 | 10 | [BetterV](BetterV/论文深度讲解.md) | **ICML 2024** | ⏳ | RTL 生成 | 判别式引导受控 Verilog 生成，Bayes+Langevin 动力学 |
 | 11 | [CraftRTL](CraftRTL/论文深度讲解.md) | **ICLR 2025** | ✅ | RTL 生成 | NVIDIA 正确即构造（KMap/FSM）+ 目标代码修复 |
-| 12 | [CircuitNet3.0](CircuitNet3.0/论文深度讲解.md) | **ICLR 2025** | ⏳ | 数据集 | 多模态早期 PPA 预测，RTLDistil 蒸馏+MOSS 编码，覆盖率 9/17 |
+| 12 | [CircuitNet3.0](CircuitNet3.0/论文深度讲解.md) | **ICLR 2026** | ✅ | 数据集 | 多模态早期时序/功耗预测，RTLDistil 蒸馏+MOSS 编码，覆盖率 9/17 |
 | 13 | [CodeV-R1](CodeV-R1/论文深度讲解.md) | **NeurIPS 2025** | ✅ | RTL 生成 | NLCDE 数据合成 + distill-then-RL 管线 |
 | 14 | [SynthLoop-Eval](SynthLoop-Eval/论文深度讲解.md) | **GLSVLSI 2026** | ⏳ | Benchmark | HQI 综合闭环评测，32 模型评估 |
 | 15 | [ChipSeek](ChipSeek/论文深度讲解.md) | arXiv 2025 | ✅ | RTL 生成 | SFT+CDPO 强化学习，用 EDA 工具反馈更新模型权重 |
@@ -45,7 +79,7 @@
 | 17 | [DeepGate3](DeepGate3/论文深度讲解.md) | **ICCAD 2024** | ✅ | 电路表示 | Transformer+GNN 双链路电路学习，解决大规模 scalability |
 | 18 | [GenEDA](GenEDA/论文深度讲解.md) | **ICCAD 2025** | ✅ | 电路表示 | 编码器—解码器跨模态对齐：网表→自然语言规格；算术网表→RTL（仿真评估） |
 | 19 | [DecoRTL](DecoRTL/论文深度讲解.md) | **ICCAD 2025** | ✅ | RTL 生成 | 推理时 contrastive re-rank+自适应温度解码 |
-| 20 | [FVEval](FVEval/论文深度讲解.md) | **DAC 2025** | ✅ | 形式验证 | 形式验证 LLM 评测基准，Cadence JasperGold 评估（UCB/NVIDIA） |
+| 20 | [FVEval](FVEval/论文深度讲解.md) | **DATE 2025** | ✅ | 形式验证 | 形式验证 LLM 评测基准，Cadence JasperGold 评估（UCB/NVIDIA） |
 | 21 | [RocketPPA](RocketPPA/论文深度讲解.md) | **MLSys 2026** | ❌ | PPA 预测 | LLM+MoE 代码级 PPA 预测，**20×** 快于 MetRex |
 | 22 | [RTL-BenchLS](RTL-BenchLS/论文深度讲解.md) | arXiv 2026 | ✅ | Benchmark | 10,000+ 形式验证 Verilog 设计，3 种自监督任务 |
 | 23 | [CLOSER-Bench](CLOSER-Bench/论文深度讲解.md) | arXiv 2026 | ⏳ | 跨阶段 | **10/17**（覆盖率最高），跨阶段 design closure |
@@ -66,7 +100,7 @@
 
 ### 📂 按研究方向分类（主表 119 篇）
 
-> 这里保留原有主表口径；52 个增量目录（含已并入主表的 HLS-RTL、HLS-LeVeri）统一见 [论文增量整理清单_20260819.md](论文增量整理清单_20260819.md)。因此主表与增量表有 2 篇交叉，去重后总数为 169。
+> 这里保留原有主表口径；52 个历史增量目录（含已并入主表的 HLS-RTL、HLS-LeVeri）统一见 [论文增量整理清单_20260819.md](论文增量整理清单_20260819.md)。主表与历史增量去重后为 169 篇；上方全流程精选再增加 14 篇，总计 183 篇。
 
 #### 1. RTL 生成、修复与 Agent（30 篇）
 
@@ -109,7 +143,7 @@
 |---|---:|---|:---:|------|
 | VerilogEval v1 | arXiv 2023 | ✅ | 2/17 | [📄](VerilogEval/论文深度讲解_VerilogEval-v1.md) |
 | VerilogEval v2 | arXiv 2024 | ✅ | 2/17 | [📄](VerilogEval/论文深度讲解_VerilogEval-v2.md) |
-| RTLLM | ICCAD 2023 | ✅ | 3/17 | [📄](RTLLM/论文深度讲解_RTLLM.md) |
+| RTLLM | ASP-DAC 2024 | ✅ | 3/17 | [📄](RTLLM/论文深度讲解_RTLLM.md) |
 | OpenLLM-RTL | arXiv 2025 | ✅ | 3/17 | [📄](RTLLM/论文深度讲解_OpenLLM-RTL.md) |
 | ChipBench | arXiv 2026 | ✅ | 2/17 | [📄](ChipBench/论文深度讲解.md) |
 | RealBench | arXiv 2025 | ✅ | 5/17 | [📄](RealBench/论文深度讲解.md) |
@@ -124,7 +158,7 @@
 | OpenRTLSet | ICLAD 2025 | ✅ | 2/17 | [📄](OpenRTLSet/论文深度讲解.md) |
 | ICRTL | arXiv 2026 | ✅ | 2/17 | [📄](ICRTL/论文深度讲解.md) |
 | HLS-Eval | arXiv 2025 | ✅ | 3/17 | [📄](HLS-Eval/论文深度讲解.md) |
-| FVEval | DAC 2025 | ✅ | 2/17 | [📄](FVEval/论文深度讲解.md) |
+| FVEval | DATE 2025 | ✅ | 2/17 | [📄](FVEval/论文深度讲解.md) |
 | cvdp_benchmark | arXiv 2025 | ✅ | 3/17 | [📄](cvdp_benchmark/论文深度讲解.md) |
 | PCB-Bench | ICLR 2026 | ✅ | 跨域 | [📄](PCB-Bench/论文深度讲解.md) |
 
@@ -141,8 +175,8 @@
 | **CircuitFusion** | **ICLR 2025** | ✅ | 3/17 | [📄](CircuitFusion/论文深度讲解.md) |
 | CircuitNet 1.0 | DAC 2022 | ⏳ | 6/17 | [📄](CircuitNet/论文深度讲解_CircuitNet1.0.md) |
 | CircuitNet 2.0 | ICLR 2024 | ⏳ | 9/17 | [📄](CircuitNet/论文深度讲解_CircuitNet2.0.md) |
-| CircuitNet 3.0 | ICLR 2025 | ⏳ | 9/17 | [📄](CircuitNet3.0/论文深度讲解.md) |
-| OpenABC-D | ICCAD 2022 | ✅ | 2/17 | [📄](OpenABC-D/论文深度讲解.md) |
+| CircuitNet 3.0 | ICLR 2026 | ✅ | 9/17 | [📄](CircuitNet3.0/论文深度讲解.md) |
+| OpenABC-D | arXiv 2021 | ✅ | 2/17 | [📄](OpenABC-D/论文深度讲解.md) |
 | ACE | ICCAD 2024 | ✅ | 3/17 | [📄](ACE/论文深度讲解.md) |
 | StructRTL | arXiv 2025 | ✅ | 2/17 | [📄](StructRTL/论文深度讲解.md) |
 | FuncGNN | ACM TRETS 2026 | ✅ | 2/17 | [📄](FuncGNN/论文深度讲解.md) |
@@ -224,6 +258,8 @@
 | OptiCo | 光刻 | CVPR 2026 | ❌ | [📄](OptiCo/论文深度讲解.md) |
 
 #### 9. 综述（4 篇）
+
+三篇 AI4EDA 专题综述的英中逐页对照、跨项目互证导读与原文入口，见 [综述资料导航](AI4eda综述/README.md)。
 
 | 论文 | 会议 | 覆盖率 | 链接 |
 |---|---:|---|:---:|------|
@@ -325,16 +361,16 @@ molchip_eda/
 ├── README.md                         ← 你在这里
 ├── 00-总索引.md                      ← 主索引、覆盖率反查与阅读轮次
 ├── 论文增量整理清单_20260819.md       ← 52 个增量论文目录及校验状态
-├── 芯片流程.md                       ← 17 阶段标准编号定义（①-⑰）
+├── 芯片流程.md                       ← 17 阶段简化导航（不替代真实公司流程）
 ├── _合并规范.md                      ← 12 节骨架写作规范
 ├── _校验.py                          ← 机器校验脚本
 ├── 论文原文归档清单_20260802.md
 ├── 新增参考文献_20260804.bib
 │
-├── <论文目录> ×161/                   ← 每个目录至少包含论文深度讲解.md
+├── <论文目录> ×175/                   ← 每个目录至少包含论文深度讲解.md
 │   例：VeriTrace/ MAGE/ DeepGate4/ CircuitFusion/ ChipNeMo/ ...
 │
-├── AI4eda综述/                       ← 3 篇综述 + 增量调研报告
+├── AI4eda综述/                       ← 3 篇综述 + 英中对照 + 互证导读 + 增量调研
 └── OpenABC/                          ← 重复归档目录（→ OpenABC-D/）
 ```
 
@@ -382,4 +418,29 @@ molchip_eda/
 
 > 📖 完整导航：[00-总索引.md](00-总索引.md)
 > 🔬 增量调研：[AI4eda综述/20260804_最新论文与开源代码补充.md](AI4eda综述/20260804_最新论文与开源代码补充.md)
-> 📐 校验：`python3 _校验.py`（169 个文件；143 个通过，26 个待完善）
+> 📐 校验：`python3 _校验.py`；脚本只检查旧十二节格式与排版，不能作为论文真实性或可复现性的证明。
+
+
+## 2026-09-19 RTL/PPA 专题增补（2026-09-20 完成）
+
+面向“以 ChipSeek 为基础，学习生成 PPA 更优 RTL”的阅读入口：[文献地图与研究问题](RTL_PPA专题_文献地图与研究问题_20260919.md)。新增 13 篇 PDF、正文和 12 节定向讲解；已有 ICRTL 即 EvolVE，未重复计数。此次为资料研究，未执行 EDA/模型复现。
+
+| 工作 | 讲解 | 原文 | 版本/出处 |
+|---|---|---|---|
+| PPA-RTL | [定向讲解](PPA-RTL/论文深度讲解.md) | [PDF](PPA-RTL/DAC2025_PPA-RTL.pdf) | DAC 2025；USTC / Kansas State University |
+| RTLRewriter | [定向讲解](RTLRewriter/论文深度讲解.md) | [PDF](RTLRewriter/2409.11414_RTLRewriter.pdf) | ICCAD 2024；CUHK / Huawei |
+| SymRTLO | [定向讲解](SymRTLO/论文深度讲解.md) | [PDF](SymRTLO/2504.10369_SymRTLO.pdf) | 本文归档 arXiv v2，2025-09-22；UMD / CityU / USC |
+| RTL-OPT | [定向讲解](RTL-OPT/论文深度讲解.md) | [PDF](RTL-OPT/2601.01765_RTL-OPT.pdf) | arXiv v1，2026-01-05；HKUST |
+| REvolution | [定向讲解](REvolution/论文深度讲解.md) | [PDF](REvolution/2510.21407_REvolution.pdf) | arXiv v1，2025-10-24；POSTECH；仓库含 ASP-DAC 2026 工件线索 |
+| VeriAgent | [定向讲解](VeriAgent/论文深度讲解.md) | [PDF](VeriAgent/2603.17613_VeriAgent.pdf) | arXiv v1，2026-03-18；Xiamen / Tsinghua / HIT |
+| POET | [定向讲解](POET/论文深度讲解.md) | [PDF](POET/2603.19333_POET.pdf) | arXiv v1，2026-03-19；USC |
+| COEVO | [定向讲解](COEVO/论文深度讲解.md) | [PDF](COEVO/2604.15001_COEVO.pdf) | arXiv v2，2026-04-17；USC |
+| Alpha-RTL | [定向讲解](Alpha-RTL/论文深度讲解.md) | [PDF](Alpha-RTL/2606.05253_Alpha-RTL.pdf) | arXiv v1，2026-06-03；ICT / UCAS |
+| MasterRTL | [定向讲解](MasterRTL/论文深度讲解.md) | [PDF](MasterRTL/2311.08441_MasterRTL.pdf) | ICCAD 2023；归档 arXiv v1；HKUST / HKUST(GZ) / Duke |
+| ASPEN | [定向讲解](ASPEN/论文深度讲解.md) | [PDF](ASPEN/MLCAD2025_ASPEN.pdf) | MLCAD 2025；Cornell / NVIDIA / UMD |
+| LongRTL | [定向讲解](LongRTL/论文深度讲解.md) | [PDF](LongRTL/2606.08944_LongRTL.pdf) | 归档 arXiv v1，2026-06-08；CUHK / NCU / Southeast University |
+| StepPRM-RTL | [定向讲解](StepPRM-RTL/论文深度讲解.md) | [PDF](StepPRM-RTL/2606.04246_StepPRM-RTL.pdf) | arXiv v1，2026-06-02；IBM Research |
+
+已有工作核对：[ChipSeek 正式版](ChipSeek/PPA专题补充核对_20260919.md) · [AutoPPA](AutoPPA/PPA专题补充核对_20260919.md) · [Dr. RTL](Dr-RTL/PPA专题补充核对_20260919.md) · [ARES](ARES/PPA专题补充核对_20260919.md) · [EvolVE 名称](ICRTL/PPA专题补充核对_20260919.md)。
+
+[BibTeX](RTL_PPA参考文献_20260919.bib) · [检索核验记录](RTL_PPA检索与核验记录_20260919.md) · [归档哈希](RTL_PPA新增论文归档_20260919.json)。

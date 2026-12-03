@@ -1,0 +1,561 @@
+                                         SeqFeed: Improving LLM-Based RTL Code Generation with Sequential Behavior
+                                                                        Feedback
+                                                                                       Yuxin Du∗1 , Juxin Niu∗1 , Tao Hu1 ,
+                                                                                      Xi Wang2,3 , Zhe Jiang2,3 , Nan Guan1
+                                                                                              1
+                                                                                             City University of Hong Kong,
+                                                                                             2
+                                                                                               Southeast University, China,
+                                                                              3
+                                                                                National Center of Technology Innovation for EDA, China
+                                                                    yuxindu8-c@my.cityu.edu.hk, juxin.niu@my.cityu.edu.hk, hu.tao@cityu.edu.hk,
+                                                                         xi.wang@seu.edu.cn, 101013615@seu.edu.cn, nanguan@cityu.edu.hk
+arXiv:2608.16934v2 [cs.AR] 19 Aug 2026
+
+
+
+
+                                                                       Abstract                              output deviates from the target and provide concrete guidance
+                                                                                                             for correction (Gou et al. 2024).
+                                           RTL code generation is a critical stage in hardware design, and
+                                                                                                                RTL code generation is a critical stage in hardware de-
+                                           the emergence of agentic systems offers new opportunities to
+                                           automate this process. To generate correct RTL code, agents       sign, translating functional specifications into synthesizable
+                                           must understand sequential behavior, including how signals        hardware description languages such as Verilog. Tradition-
+                                           evolve and propagate over multiple clock cycles. However,         ally, this process has required substantial manual effort and
+                                           effectively conveying such temporal information to agents         remains susceptible to subtle logic errors (Abdollahi et al.
+                                           remains a significant challenge. RTL source code does not         2025). Although LLMs have shown promising results in au-
+                                           directly reveal cycle-by-cycle signal evolution in a concrete     tomating RTL code generation (Liu et al. 2023; Tsai, Liu, and
+                                           execution, while full simulation waveforms are too large and      Ren 2024; Chang et al. 2024), their integration into agentic
+                                           contain too much irrelevant information for effective use by      workflows remains underexplored.
+                                           LLMs. To address these limitations, we study how human en-
+                                           gineers reason about sequential behavior and identify three          Producing correct RTL code requires an agent to under-
+                                           requirements for effective execution feedback: it should be       stand its sequential behavior, including how signals evolve
+                                           event-addressable, dependency-traceable, and incrementally        and propagate across clock cycles. To iteratively improve
+                                           expandable. Guided by these requirements, we propose Se-          the generated RTL, the agent needs effective feedback that
+                                           qFeed, a framework with two complementary components:             helps it understand such behavior and identify appropriate
+                                           (1) SeQuery, an SQL-like waveform query language that en-         code revisions. However, providing this feedback in an effec-
+                                           ables agents to anchor queries to semantic events and sample      tive way remains challenging. The two most direct sources
+                                           signal values at relative time points, and (2) SeGraph, a de-     of sequential information are RTL source code and simula-
+                                           pendency graph that tracks signal propagation across clock        tion waveforms. These two sources provide complementary
+                                           cycles. Experimental results across multiple LLMs demon-
+                                           strate the effectiveness of SeqFeed in improving pass rates.
+                                                                                                             views of sequential behavior, but each has limitations when
+                                           SeQuery and SeGraph are each effective independently and          used for agents.
+                                           provide complementary benefits when used together. Further           RTL source code describes the design logic and the rules
+                                           analysis indicates that SeqFeed shifts agent reasoning from       governing state transitions. However, it does not directly re-
+                                           speculation-driven conjecture to evidence-based analysis.         veal which path conditions hold or how signals evolve in a
+                                                                                                             specific execution (Yao et al. 2025). A simulation mismatch
+                                                                                                             indicates that the generated RTL does not satisfy the intended
+                                                                   Introduction                              behavior, but it does not explain which sequential behavior
+                                         The use of LLMs for complex tasks is shifting from                  caused the mismatch. As illustrated in Figure 1, without tar-
+                                         static, single-turn prompting toward agentic problem solving,       geted cycle-level execution evidence, the agent may generate
+                                         where an LLM agent autonomously invokes tools, reasons              multiple competing hypotheses that are all plausible from the
+                                         through multi-step trajectories, and iteratively refines its out-   source code. It must then select one hypothesis, revise the
+                                         put through self-correction. This approach has been adopted         RTL, and re-simulate the design. If the mismatch persists,
+                                         across application domains including software engineering,          the agent repeats the same process with another unsupported
+                                         scientific discovery, and task automation (Wang et al. 2024;        hypothesis, resulting in an inefficient cycle of conjecture,
+                                         Yao et al. 2023; Madaan et al. 2023). A central insight is that     revision, and re-simulation.
+                                         an agent’s ability to improve iteratively depends on whether           Simulation waveforms complement RTL source code by
+                                         its environment provides feedback that is both informative          providing concrete execution evidence, including cycle-level
+                                         and actionable. Such feedback should reveal how the current         signal values and state transitions. Such evidence can help
+                                                                                                             distinguish among hypotheses that cannot be resolved from
+                                            ∗
+                                                These authors contributed equally.                           the source code and the simulation result alone. Recent work
+                                                                 backward. After identifying a signal whose behavior requires
+        [Simulation] Mismatch
+                                                                 explanation, engineers trace the upstream assignments, en-
+        [thinking]                                               abling conditions, and earlier signal values that determine
+        ...   maybe my edge-trace logic is wrong ...
+        ...   maybe the comparator's latency ...                 its value. They follow these dependencies backward across
+        ...   maybe the issue is the very first sample ...
+        ...   let me try yet another theory ..                   clock cycles, focusing the inspection on relevant signals at
+                                                                 progressively earlier cycles. Third, engineers refine their in-
+        [edit]                                                   spection scope iteratively. Engineers seldom determine all
+        [Simulation] Mismatch
+                                                                 relevant signals and cycles in advance. Instead, each obser-
+        [thinking]                                               vation informs a revised hypothesis, which suggests addi-
+        ...   So we're returning ...
+        ...   maybe there's a comparison order issue ...         tional signals or cycles to inspect. The inspection scope thus
+        ...   Or maybe my logic has a race condition ...
+        ...   maybe the comparator is missing some samples ...   expands progressively as their understanding develops.
+        ...   maybe there's an issue with reset ...                 Together, these patterns determine where to look, what
+                                                                 is relevant, and how much information to examine. From
+                                                                 them, we derive three requirements for a sequential feedback
+Figure 1: Without cycle-level evidence, an agent may repeat-     mechanism for LLM agents:
+edly revise RTL based on unsupported hypotheses.
+                                                                  • Event-addressable. The mechanism should allow an agent
+                                                                    to locate cycles in which a specified signal event occurs
+has demonstrated the potential of waveform feedback for             and inspect selected signals within a surrounding cycle
+LLM-based RTL generation (Ho, Ren, and Khailany 2025).              window, without scanning the entire waveform.
+However, full waveforms often contain many signals and cy-        • Dependency-traceable. Given a signal at a specific cycle,
+cles unrelated to the agent’s current reasoning, overwhelming       the mechanism should identify the RTL assignments, en-
+the context window with unnecessary information. Besides,           abling conditions, and earlier signal values that determine
+raw waveforms show what occurred during execution but do            its observed value.
+not directly connect the observed behavior to the responsible     • Iteratively-queryable. The mechanism should allow an
+RTL logic or indicate how the code should be revised.               agent to issue successive queries based on previously ob-
+   Another possible feedback mechanism is to instrument the         tained evidence, without requiring the full inspection pro-
+RTL with diagnostic constructs such as $display. How-               cess to be specified in advance.
+ever, the instrumentation must be specified before simula-
+tion, and modifying the observed signals or trigger condi-
+tions requires rerunning the simulation. Because simulating
+                                                                                          SeqFeed
+a complex design can take minutes or even hours, repeated        Overview
+instrumentation and re-simulation can substantially slow the     SeqFeed provides effective sequential feedback to agents
+agent’s iterative refinement process.                            through SeQuery and SeGraph:
+   Motivated by these challenges, we make the following
+three contributions:                                              • SeQuery is a waveform query language. When an agent
+                                                                    needs to answer questions such as “at which cycle did
+ • We derive three design requirements by examining how             a handshake succeed, and what were the signal values
+   human engineers jointly use RTL source code and simu-            around it,” it writes a query targeting the relevant event.
+   lation waveforms to diagnose sequential behavior.                Starting from a simple condition, the agent refines or
+ • We propose SeqFeed, which includes SeQuery for event-            expands the query as its debugging hypothesis evolves.
+   based waveform querying and SeGraph for cycle-aware            • SeGraph is a dependency graph extracted from RTL
+   dependency tracing.                                              source code. Given a signal of interest, it returns an up-
+ • We evaluate SeqFeed on RTL code generation bench-                stream subgraph organized by clock cycle: which assign-
+   marks across multiple LLMs, demonstrating that it im-            ments, conditions, and upstream signals contributed, and
+   proves success rates and enables more evidence-based             over how many cycles. The agent follows this dependency
+   diagnosis and refinement.                                        chain backward to the root cause.
+                                                                    SeqFeed does not prescribe a fixed invocation order be-
+                          Motivation                             tween the two; the agent decides autonomously when to query
+Agentic RTL generation requires effective feedback about         the waveform, when to trace dependencies, and how to in-
+sequential behavior. To design such feedback, we draw on         terleave them as hypotheses evolve. Figure 2 illustrates this
+common practices used by hardware engineers to interpret         process with a concrete example.
+sequential executions and distill three recurring patterns.         Consider a data-stream accumulator. The agent gener-
+   First, engineers anchor their inspection on events. Rather    ates an initial RTL implementation and simulates it, find-
+than scanning a waveform cycle by cycle, they typically be-      ing a mismatch: input [5, 10] yields 20 instead of the
+gin by locating a specific event, such as the completion of      expected 15. To locate the error, the agent first traces
+a handshake, and then inspect its surrounding cycles. The        out_data backward through SeGraph and learns that
+event provides a reference point, while the surrounding win-     out_data = sum + in_data. It then issues a Se-
+dow provides context. Second, engineers trace dependencies       Query at the cycle where the final input is accepted:
+                                                                               SeGraph                                                                                         SeQuery
+        Implementation & Simulation                                                                                                           c0              c1        c2           c3      c4      c5
+  Please implement a data-stream accumulator. It       accept@(c+1)
+                                                                                               out_data
+  accumulates input data and outputs the sum when
+                                                                                                @(c+2)
+  last is received.                                 last@(c+1)
+                                                                                                                       Step 1
+                                                                        if (accept &&
+   wire accept = in_valid && in_ready;                                      last)
+   always_ff @(posedge clk) begin                                        out_data <=         I need to check whether
+                                                     sum@(c+1)                               the generated output is
+       if (start) begin                                                 sum + in_data
+           sum <= 0;                                                                         consistent with these
+           count <= 0;                                in_data@(c+1)                          dependencies.
+           last_data <= 0;
+       end
+       else if (in_valid) begin                       in_valid@c           if (start) sum <= 0
+           sum <= sum + in_data;
+                                                                          else if (in_valid)sum
+           count <= count + 1;
+                                                                             <= sum + in_data                 sum
+           last_data <= in_data;                      in_data@c
+                                                                                                             @(c+1)             Step 2
+       end                                                                                     start@c                              Query1: select cycle, accept, last, in_data, sum, sum@+1
+       if (accept && last) begin                     in_valid             sum@c                                                     out_data@+1, out_valid@+1 where accept = 1 and last = 1
+           out_data <= sum + in_data;                 @(c+1)
+           out_valid <= 1;                                                                             accept
+                                                                        accept = in_valid                                            cycle accept last in_data sum sum@+1 out_data@+1               out_valid@+1
+       end                                           in_ready                                          @(c+1)          Step 3
+                                                      @(c+1)               && in_ready                                                   c4        1      1        10    10     20         20             1
+   end
+                [Simulation]
+                                                    Since sum is guarded by in_valid, while accept also requires                Step 4
+             Mismatch in:[5,10]
+                                                    in_ready, compare sum updates for accepted and unaccepted                        Query2: select cycle, in_valid, in_ready, accept, in_data,
+            Expected 15, got 20
+                                                    valid inputs.                                                                    sum, sum@+1 where in_valid = 1
+                                                                                                                                                                                                     Wrong change !
+                Fix & Simulation                                                                                                         cycle         in_valid     in_ready    accept    in_data   sum       sum@+1
+     DELETE: else if (in_valid)                     Diagnosis: The update guard of sum is incorrect. sum is updated                       c2              1             0         0          5       0           5
+     ADD: else if (accept)                           when in_valid is asserted even if the input is not accepted.                         c3              1             1         1          5       5          10
+                                                            Replace the in_valid guard with accept.                                       c4              1             1         1          10      10         20
+              [Simulation] PASS
+
+
+
+                                                                      Figure 2: Overview of SeqFeed.
+
+
+sum = 10, in_data = 10, so out_data = 20 is                                                            FSM state transitions, and pipeline liveness.
+consistent with that expression. Logically, however, sum                                                 Formally, a query is defined by the following grammar:
+should be 5 before processing the last input of 10, which
+means sum was already accumulated incorrectly earlier. Sus-                                               Q ::= select I (, I)∗ where P
+pecting an error in how sum is updated, the agent traces                                                   I ::= cycle | s@k | min(cycle) | max(cycle) | count(∗)
+sum’s dependencies through SeGraph and discovers that the
+gating condition is in_valid rather than accept. After                                                    P ::= E ▷◁ E | rise(s) | fall(s) | change(s)
+confirming this finding with a second SeQuery, the agent cor-                                                   | not P | (P ) | P ∧ P | P ∨ P
+rects the gating condition to accept, regenerates the code,                                               E ::= cycle | s@k | c
+and the simulation passes.
+   The next two subsections detail SeQuery and SeGraph,                                                   In the grammar above, s denotes a signal name, k ∈ Z
+respectively, while the final subsection discusses their design                                        is an integer cycle offset, c is a constant, and ▷◁∈ {=, ̸=
+trade-offs between tool completeness and LLM usability.                                                , <, ≤, >, ≥} is a comparison operator. Evaluation proceeds
+                                                                                                       under an externally specified clock domain and active edge.
+SeQuery                                                                                                The evaluator enumerates all clock cycles within the query
+To understand how a SeQuery maps to its result, consider                                               range, treating each cycle in turn as the anchor for where
+Query 1 in Figure 2. The select clause specifies which signal                                          predicate evaluation. Signal values are sampled before the
+values to retrieve for each matching cycle. The where clause                                           active clock edge; s@k denotes the sampled value of signal s
+restricts the result to cycles where accept = 1 and last = 1                                           at k cycles relative to the current anchor. For brevity, a bare
+hold simultaneously. The s@ + 1 suffix samples a signal one                                            signal name defaults to s@0. Comparisons operate on four-
+cycle after the matched cycle. The result is a table with one                                          state logic values (0, 1, X, Z). Among the edge-detection
+row per matched cycle and one column per select item.                                                  functions, change(s) tests whether adjacent samples differ in
+   Three core primitives emerge from this example. First,                                              any way, while rise(s) and fall(s) detect only strict single-
+select defines the columns of the result table: for each match-                                        bit 0 → 1 and 1 → 0 transitions. Aggregate functions such
+ing cycle, the user specifies which signals and which off-                                             as min(cycle) and count(∗) let the agent summarize the set
+sets to observe. Second, where is a Boolean condition over                                             of matching cycles, for instance, identifying the first or last
+signal values that filters anchor cycles; it supports com-                                             occurrence of an event.
+parisons, edge-detection functions, and and/or/not combina-
+tions. Third, the s@k notation samples signal s at an offset of                                        SeGraph
+k cycles relative to the anchor, with k > 0 looking forward                                            To understand what SeGraph provides, consider the
+and k < 0 looking backward. These primitives compose:                                                  out_data dependency chain in Figure 2. Signals accept
+more complex checks are assembled by adding conditions in                                              and last feed into the condition node accept && last,
+where and offset samples in select.                                                                    which gates the computation node sum + in_data; the
+   Table 1 presents further examples of these primitives ap-                                           result is assigned to out_data. This chain is organized
+plied to data latching, backpressure, fixed-latency pipelines,                                         by clock cycle rather than by RTL source line order. The
+                               Table 1: SeQuery examples across five sequential checking scenarios.
+
+ Natural language description                                        Query
+ Detect data latch errors. When a transfer is accepted at cycle t,   select cycle, datain, data_latched@ + 1
+ the latched data at t + 1 must match the input at t.                where valid = 1 ∧ ready = 1 ∧ data_latched@ + 1 ̸= datain
+ Check data stability under backpressure. When valid = 1 and         select cycle, valid, ready, valid@ + 1, data, data@ + 1
+ ready = 0, the source must hold both valid and data stable until    where valid = 1 ∧ ready = 0 ∧ (valid@ + 1 ̸= 1 ∨ data@ + 1 ̸= data)
+ the transfer completes.
+ Check a fixed-latency pipeline. An input accepted at t should       select cycle, in_data, out_valid@ + 3, out_data@ + 3
+ produce valid output at t + 3.                                      where in_valid = 1 ∧ in_ready = 1 ∧ (out_valid@ + 3 ̸= 1 ∨
+                                                                     out_data@ + 3 ̸= in_data)
+ Check FSM state transitions. A transition from state 0 to 1 is      select cycle, state, state@ + 1, start
+ allowed only when start = 1.                                        where state = 0 ∧ state@ + 1 = 1 ∧ start ̸= 1
+ Detect pipeline bubble stalls. A pipeline expected to produce       select cycle, out_valid, out_valid@ + 1, out_valid@ + 2
+ every cycle must not idle for 3 or more consecutive cycles.         where out_valid = 0 ∧ out_valid@ + 1 = 0 ∧ out_valid@ + 2 = 0
+
+
+assignment of accept, the test of last, and the compu-                    Algorithm 1 Construction of SeGraph.
+tation of sum appear in separate code locations, yet every                Require: RTL design D
+node carries a cycle annotation that makes cross-cycle value              Ensure: G = (Vsig ∪ Vstmt , E)
+propagation visually explicit. This cycle-based organization               1: Parse continuous assignments, procedural assignments,
+contrasts with conventional dependency graphs and AST-                        and control structures in D
+based representations, which follow code structure.                        2: Vsig ← {x | x is a signal in D}
+   Three structural properties emerge from this example.                   3: Vstmt ← ∅, E ← ∅
+                                                                           4: for each combinational or clocked process P in D do
+ • Node. SeGraph uses two logical node types internally.
+   A signal node represents an RTL signal. A statement                     5:     for each signal y updated by P do
+   node captures the RTL code that produces one or more                    6:         Create a statement node b from y’s update logic
+   signals, including conditions, computations, and control                   and enclosing if/case conditions
+   structures (if/case). When presented to the agent, each                 7:         Mark b as combinational or clocked
+   statement node is expanded: conditions become condition                 8:         Vstmt ← Vstmt ∪ {b}
+   nodes (diamonds in Figure 2), computations become com-                  9:         X ← {x ∈ Vsig | x is read by b}
+   putation nodes (rectangles), and both connect to their sig-            10:         E ← E ∪ {(x, b) | x ∈ X} ∪ {(b, y)}
+   nal operands (rounded rectangles). This expansion yields               11: return G
+   the three visual forms shown in the figure.
+ • Edge. All dependencies form alternating chains of sig-
+   nal and statement nodes. A statement node reads its input                 These structural properties are formalized in a static graph
+   signals, evaluates conditions, performs computations, and              G = (V, E), built once from the RTL design. V partitions
+   assigns the results to output signals. Both value operands             into signal nodes Vsig and statement nodes Vstmt ; edges alter-
+   (e.g., sum and in_data feeding the addition in the                     nate between the two sets, so E ⊆ (Vsig ×Vstmt )∪(Vstmt ×Vsig ).
+   out_data chain) and control conditions (e.g., accept                   Given a target signal s ∈ Vsig , SeGraph extracts a subgraph by
+   and last forming the gating condition) are treated as                  backward traversal: from a signal to its producing statements,
+   statement inputs; the complete causal context is thus pre-             from a statement to its input signals. Traversal terminates at
+   served within the graph.                                               primary inputs, undefined signals, visited nodes, or a depth
+                                                                          limit. Symbolic unfolding is applied during traversal: combi-
+ • Cycle-based organization. SeGraph groups nodes by the                  national statements preserve the current cycle, while clocked
+   clock cycle to which they belong. A combinational state-               statements advance it by one. The result is a cycle-organized
+   ment and its input and output signals all reside within a              chain, as shown in Figure 2. Algorithm 1 constructs G from a
+   single cycle group, as in the out_data chain of Fig-                   parsed RTL design D by mapping signals to Vsig , update logic
+   ure 2. A clocked statement marks a cycle transition: its               to Vstmt (marked combinational or clocked), and read/write
+   input signals belong to cycle n and its output signals to              dependencies to E.
+   cycle n + 1. In the sum update subgraph of Figure 2,
+   sum and in_data combine in the current cycle and the
+                                                                          Discussion
+   result becomes sum@+1 in the next, crossing the cycle
+   boundary. A multi-cycle dependency therefore appears                   The design of SeQuery and SeGraph reflects a tradeoff be-
+   as a path through successive cycle groups, making data                 tween tool completeness and LLM usability. Formal com-
+   propagation across clock ticks directly traceable.                     pleteness requires covering every temporal expression, but
+Table 2: Distribution of benchmark cases across categories.      long-horizon task spanning multiple rounds of iteration, each
+                                                                 consuming tokens for context and generation. We compare
+  Category                    #    Category                #     configurations by token cost: under a fixed token budget per
+  Digital Signal Processing   55   Memory & Bus           30     case, we record whether the agent produces a passing design.
+  Machine Learning            57   Control-Driven         32        We use OpenCode (Anomaly 2025) as the agent frame-
+  Accelerator                 58   Heavy IP Integration   24     work, with up to 65 steps per case. Simulation uses Icarus
+                                                                 Verilog, and test frameworks are built with cocotb (cocotb
+                                                                 contributors 2025). Each agent run executes in an isolated
+the resulting syntax and semantics are difficult for LLMs        Docker container with access only to the design specifica-
+to use reliably. Conversely, optimizing purely for ease of       tion and the test framework. A case passes if the final RTL
+use risks leaving important verification scenarios uncovered.    produced within the step budget passes all cocotb tests.
+SVA illustrates the former problem: although it can express
+arbitrary temporal properties, LLMs are prone to producing       Main Results
+erroneous SVA assertions (Pulavarthi et al. 2025; Pulavarthi,    Figure 3 reports the pass rate for each model setting under the
+Nandal, and Dan 2025), which limits its practical value in       four configurations. SeqFeed improves pass rate over Base-
+agentic workflows. Our design navigates this tension through     line across all six model settings. The gain ranges from 8.7
+the following choices:                                           percentage points on DeepSeek Pro think (from 60.4% to
+ • SeQuery builds on SQL syntax and introduces only one          69.1%) to 18.3 percentage points on DeepSeek Flash think
+   additional construct beyond standard select-where: the        (from 53.0% to 71.3%). In absolute terms, SeqFeed achieves
+   s@k relative-cycle offset. This keeps the learning cost       the highest pass rate on DeepSeek Flash think (71.3%), fol-
+   near zero for LLMs while enabling cross-cycle queries.        lowed by MiniMax M3 think (70.9%) and DeepSeek Pro
+   As Table 1 shows, this minimal design already covers a        think (69.1%). The improvement persists across both Flash
+   range of common sequential verification needs.                and Pro tiers and across both think and no-think modes.
+ • SeGraph unifies signals, assignment statements, and con-      Structured sequential feedback provides gains independent
+   ditional branches into a single dependency graph, captur-     of model capacity and reasoning mode: even the strongest
+   ing the dominant causal structures in RTL. An LLM agent       baseline, DeepSeek Pro think at 60.4%, benefits from Se-
+   specifies only the signals of interest and receives a sub-    qFeed. Ablation study shows that both SeQuery and SeGraph
+   graph organized by clock cycle, which makes cross-cycle       independently contribute to the pass rate gain. With SeQuery
+   value propagation visually interpretable without reason-      alone, pass rate rises above Baseline by 2.2 to 6.1 percentage
+   ing over raw source code.                                     points across the six model settings. With SeGraph alone, the
+                                                                 gain ranges from 2.1 to 9.2 percentage points. The full Se-
+   This design does leave some scenarios uncovered, such as      qFeed configuration achieves the highest pass rate on every
+multi-clock-domain designs. Overall, it represents a deliber-    model setting, reaching 71.3% on DeepSeek Flash think. On
+ate choice to favor LLM accessibility at the cost of some com-   every model setting, the SeqFeed gain over Baseline (8.7–
+pleteness, with the aim of enabling agents to obtain stable,     18.3 percentage points) exceeds the sum of the SeQuery-only
+actionable sequential feedback during iterative debugging.       and SeGraph-only gains, indicating that the two components
+                                                                 reinforce each other.
+                        Evaluation
+Experimental Setup                                               Token Utilization
+Our benchmark combines cases from existing RTL genera-           Figure 4 plots cumulative pass rate against cumulative token
+tion benchmarks, including CVDP (Pinckney et al. 2025) and       cost. A flat segment indicates that further token spending
+RTLLM (Lu et al. 2024), with hardware design cases from          produces no new passes. Across all six settings, Baseline’s
+recent open-source work (Hu et al. 2025; Wanna, Chen, and        gains are concentrated in the first 100K tokens and then nearly
+Hao 2025). We exclude purely combinational circuits and          stop. DeepSeek Flash Think is representative: Baseline gains
+toy cases that do not arise in real design practice, keeping     46.5 percentage points in the first 100K, then only 6.9 points
+the benchmark representative of practical hardware design.       across the remaining 679K. SeqFeed gains 57.8 points in the
+Table 2 shows the distribution of the 256 cases across six       first 100K and continues at 13.5 points across the subsequent
+categories.                                                      range, roughly double Baseline’s post-100K pace. The flat
+   We evaluate on six model settings: DeepSeek Flash (no-        region of each Baseline curve measures debugging iterations
+think and think modes), DeepSeek Pro (no-think and think         that consume tokens without converging.
+modes), and MiniMax M3 (no-think and think modes). For              The MiniMax M3 No-Think curves make the trade-off
+each model and configuration, we run all 256 benchmark           explicit. Baseline leads early (13.5% at 10K tokens against
+cases. To isolate the contribution of each component, we         SeqFeed’s 6.1%) but stops gaining after 30K, finishing at
+compare four configurations: (1) baseline, where the agent       41.7%. SeqFeed overtakes and reaches 57.0%. This is the
+receives only simulation error messages and neither SeQuery      only setting where Baseline starts ahead; it is also where
+nor SeGraph are available; (2) SeQuery only; (3) SeGraph         Baseline’s productive range is narrowest. Structured feed-
+only; (4) SeqFeed, where both components are available. All      back imposes a measurable upfront cost, but that cost buys
+other settings remain identical. Agentic RTL generation is a     access to cases that simple retry strategies cannot solve.
+                80                              71.3%                              69.1%                               70.9%         Baseline
+                                              (+18.3%)             60.0%          (+8.7%)                            (+15.2%)
+                               53.9%                                                                  57.0%                          +SeQuery
+                60
+                                                                 (+16.1%) 60.4%                     (+15.3%) 55.7%                   +SeGraph
+Pass Rate (%)
+
+                             (+14.3%) 53.0%
+                                                         43.9%                                                                       SeqFeed
+                     39.6%                                                                  41.7%
+                40
+
+                20
+
+                 0
+                     DeepSeek-Flash DeepSeek-Flash DeepSeek-Pro           DeepSeek-Pro      MiniMax-M3       MiniMax-M3
+                       No-Think         Think       No-Think                 Think           No-Think           Think
+
+                                                   Figure 3: Pass rate across model configurations.
+
+
+Tool Use Density                                                                     rises from 60.4% to 69.1% while tool calls per token fall
+To characterize how the agent allocates its token budget be-                         to 0.62× Baseline.
+tween reasoning and action, we define tool use density as the
+number of tool invocations per output token:                                                             Related Work
+                                          #tool invocations                       LLM-Aided Hardware Design Hardware design trans-
+                     tool use density =                     .                     lates functional specifications into RTL implementations and
+                                           #output tokens
+                                                                                  is central to modern chip development. LLMs have been
+We count only tool calls that advance the iterative RTL gener-                    applied across the EDA pipeline, including RTL genera-
+ation loop: editing the design, running simulation, and query-                    tion, verification, and optimization (Zhong et al. 2023; Pan
+ing SeQuery or SeGraph. Calls unrelated to iteration (e.g.,                       et al. 2025). The agentic paradigm has been introduced to
+reading the specification or listing files) are excluded, as they                 RTL tasks, where LLM agents autonomously invoke tools
+do not reflect the debugging strategy. Figure 5 reports tool                      and iteratively refine their output (Fang et al. 2026; Chang
+use density across the six model settings, normalized so that                     et al. 2026). For RTL generation, prior work uses itera-
+each model’s Baseline equals 1.0. A value above 1.0 means                         tive compile-and-simulate workflows (Thakur et al. 2024b;
+the configuration calls tools at a higher rate per token than                     Ranga et al. 2024; Zhao et al. 2025), fine-tunes LLMs on Ver-
+Baseline; a value below 1.0 means it calls them at a lower                        ilog datasets (Thakur et al. 2024a; Chang et al. 2024), and
+rate. The results reveal a sharp split by reasoning mode:                         introduces benchmarks for evaluating generated RTL (Lu
+     • No-Think models. On these three settings, SeqFeed raises                   et al. 2024; Pinckney et al. 2025). Other efforts target Chisel
+       tool use density substantially, to 2.4–3.9× the Baseline                   generation (Zhao et al. 2026; Niu et al. 2025) or transpile
+       rate. Without a thinking mode, these models debug pri-                     C/Python into synthesizable Verilog (Liao, Adegbija, and
+       marily through text: they generate hypotheses in natural                   Lysecky 2025; Firouzi et al. 2025).
+       language, edit the design, and simulate. Tool calls are                    Sequential Feedback Effective feedback is essential for
+       sparse because the available tools do not provide wave-                    LLM agents to iteratively refine their outputs (Gou et al.
+       form feedback; the agent fills the gap with internal rea-                  2024; Madaan et al. 2023). Software engineering agents com-
+       soning. SeqFeed provides concrete entry points for action:                 monly rely on compiler diagnostics and unit-test outcomes to
+       SeQuery tests a hypothesis about a specific cycle, and Se-                 identify program-level errors (Chen et al. 2024; Shinn et al.
+       Graph traces the dependency chain. The agent responds                      2023). RTL agents similarly use compiler errors, simulation
+       by invoking tools more frequently per token, replacing                     results, EDA reports, and waveform traces (Tsai, Liu, and Ren
+       speculative reasoning with evidence-seeking queries.                       2024; Xu et al. 2025; Ho, Ren, and Khailany 2025; Blocklove
+     • Think models. On all three think settings, SeqFeed lowers                  et al. 2025). In particular, systems such as VerilogCoder (Ho,
+       tool use density to 0.62–0.84× Baseline. With thinking                     Ren, and Khailany 2025) and BlockLove (Blocklove et al.
+       mode, these models already reason about their debug-                       2025) show that waveform slices and timing diagrams can
+       ging strategy in structured thought tokens. In Baseline,                   improve RTL correction by exposing cycle-level behavior.
+       they make tool calls, but each call yields limited infor-                  However, existing waveform feedback is typically preselected
+       mation: without waveform access, the agent probes re-                      and static, preventing agents from querying transitions of in-
+       peatedly to narrow down a bug. SeqFeed makes each call                     terest, adjusting the temporal scope, or following signal de-
+       more informative. A single SeQuery can confirm or refute                   pendencies across cycles. This limitation is compounded by
+       a hypothesis that would otherwise require several spec-                    evidence that LLMs continue to struggle with state transi-
+       ulative edit and simulate cycles. The per-token tool call                  tions and cross-cycle dependencies (Pulavarthi et al. 2025;
+       rate drops because each call yields more information per                   Pulavarthi, Nandal, and Dan 2025). Providing sequential
+       query. DeepSeek Pro Think illustrates the shift: pass rate                 feedback that agents can query and explore according to their
+                  (a) DeepSeek Flash No-Think               (b) DeepSeek Flash Think                                     3.94x
+
+
+
+
+                                                                                        (normalized to Baseline)
+                                                                                                                   4                       Baseline           SeqFeed
+
+
+
+
+                                                                                           Tool Use Density
+                                                      0.6                                                                          2.99x
+Cum. Pass Rate
+
+                 0.4                                                                                                                           2.44x
+                                                      0.4                                                          2
+                 0.2                                                                                                   1.0x      1.0x        1.0x      1.0x0.81x 1.0x     1.0x0.84x
+                                                      0.2                                                                                                           0.62x
+                 0.00       25        50      75      0.00         1000     2000                                   0
+                                                                                                                                  sh     ro        3           sh     ro      3
+                                                                                                                        e e k -Fla Seek-Pk iMax-M
+                                                                                                                                                n k  e e k -Fla Seek-P iMax-M
+                   (c) DeepSeek Pro No-Think                 (d) DeepSeek Pro Think                                              k
+                                                                                                                      pS in ep hin in hi pS k ep nk in nk
+                 0.6                                                                                               Dee No-Th De No-T M No-T Dee Thin De Thi M Thi
+                                                      0.6
+Cum. Pass Rate
+
+
+
+
+                 0.4
+                                                      0.4                                          Figure 5: Tool use density across model configurations.
+                 0.2                                  0.2
+                 0.00                                 0.00                                                                              References
+                                 50        100                     200       400
+                                                                                         Abdollahi, M.; Yeganli, S. F.; Baharloo, M. A.; and Bani-
+                       (e) MiniMax M3 No-Think               (f) MiniMax M3 Think        asadi, A. 2025. Hardware Design and Verification with Large
+                                                                                         Language Models: A Scoping Review, Challenges, and Open
+                                                      0.6
+Cum. Pass Rate
+
+
+
+
+                                                                                         Issues. Electronics, 14(1).
+                 0.4
+                                                      0.4                                Anomaly. 2025. OpenCode: The Open Source AI Coding
+                 0.2                                                                     Agent. https://github.com/anomalyco/opencode. Accessed:
+                                                      0.2                                2026-07-27.
+                 0.00            50          100      0.00          100           200
+                                                                                         Blocklove, J.; Thakur, S.; Tan, B.; Pearce, H.; Garg, S.; and
+                            Token Cost (K)                       Token Cost (K)          Karri, R. 2025. Automatically Improving LLM-based Ver-
+                                                                                         ilog Generation using EDA Tool Feedback. ACM Trans. Des.
+                                                                                         Autom. Electron. Syst., 30(6).
+                                           Baseline           SeqFeed
+                                                                                         Chang, F.-C.; Yang, Y.-H.; Huang, H.-M.; Hsu, Y.-C.;
+                                                                                         Lin, Y.-Y.; Tsai, M.-F.; Yang, C.-C.; and Wu, P.-Y. 2026.
+  Figure 4: Cumulative pass rate against cumulative token cost.
+                                                                                         SpecLoop: An Agentic RTL-to-Specification Framework
+                                                                                         with Formal Verification Feedback Loop. arXiv:2603.02895.
+  evolving hypotheses therefore remains an open challenge.                               Chang, K.; Wang, K.; Yang, N.; Wang, Y.; Jin, D.; Zhu, W.;
+                                                                                         Chen, Z.; Li, C.; Yan, H.; Zhou, Y.; Zhao, Z.; Cheng, Y.; Pan,
+                                            Conclusion                                   Y.; Liu, Y.; Wang, M.; Liang, S.; Han, Y.; Li, H.; and Li, X.
+                                                                                         2024. Data is all you need: Finetuning LLMs for Chip De-
+  We identified the absence of effective sequential feedback
+                                                                                         sign via an Automated design-data augmentation framework.
+  as a central bottleneck in agentic RTL generation. By ex-
+                                                                                         In Proceedings of the 61st ACM/IEEE Design Automation
+  amining how human engineers interpret sequential behav-
+                                                                                         Conference, DAC ’24. New York, NY, USA: Association for
+  ior, we derived three requirements for such feedback: event-
+                                                                                         Computing Machinery. ISBN 9798400706011.
+  addressability, dependency-traceability, and incremental ex-
+  pandability. To meet these requirements, we built SeqFeed,                             Chen, X.; Lin, M.; Schärli, N.; and Zhou, D. 2024. Teach-
+  which combines SeQuery, a waveform query language, with                                ing Large Language Models to Self-Debug. In The Twelfth
+  SeGraph, a cycle-organized dependency graph. Experiments                               International Conference on Learning Representations.
+  across six LLM configurations show that SeqFeed improves                               cocotb contributors. 2025. cocotb: Python-based Chip RTL
+  pass rate and token efficiency, with the two components in-                            Verification. https://github.com/cocotb/cocotb. Accessed:
+  dependently effective and complementary. Analysis of agent                             2026-07-27.
+  reasoning further indicates a shift from speculation-driven
+  conjecture to evidence-driven diagnosis.                                               Fang, W.; Lu, Y.; Liu, S.; Wang, J.; Guo, Z.; He, J.; Tu,
+                                                                                         F.; and Xie, Z. 2026. Dr. RTL: Autonomous Agentic RTL
+                                                                                         Optimization through Tool-Grounded Self-Improvement.
+                                                                                         arXiv:2604.14989.
+                                                                                         Firouzi, F.; Nakkilla, S. S. R.; Fu, C.; Banerjee, S.; Taluk-
+                                                                                         dar, J.; and Chakrabarty, K. 2025. LLM-AID: Leveraging
+                                                                                         Large Language Models for Rapid Domain-Specific Accel-
+                                                                                         erator Development. In Proceedings of the 43rd IEEE/ACM
+                                                                                         International Conference on Computer-Aided Design, IC-
+                                                                                         CAD ’24. New York, NY, USA: Association for Computing
+                                                                                         Machinery. ISBN 9798400710773.
+Gou, Z.; Shao, Z.; Gong, Y.; yelong shen; Yang, Y.; Duan, N.;    8080. Albuquerque, New Mexico: Association for Compu-
+and Chen, W. 2024. CRITIC: Large Language Models Can             tational Linguistics. ISBN 979-8-89176-195-7.
+Self-Correct with Tool-Interactive Critiquing. In The Twelfth    Pulavarthi, V.; Nandal, D.; Dan, S.; and Pal, D. 2025. Are
+International Conference on Learning Representations.            LLMs Ready for Practical Adoption for Assertion Genera-
+Ho, C.-T.; Ren, H.; and Khailany, B. 2025. VerilogCoder:         tion? In 2025 Design, Automation & Test in Europe Confer-
+autonomous verilog coding agents with graph-based plan-          ence (DATE), 1–7.
+ning and abstract syntax tree (AST)-based waveform trac-
+                                                                 Ranga, S.; Mao, R.; Bhattacharjee, D.; Cambria, E.; and
+ing tool. In Proceedings of the Thirty-Ninth AAAI Confer-
+                                                                 Chattopadhyay, A. 2024. RTL Agent: An Agent-Based Ap-
+ence on Artificial Intelligence and Thirty-Seventh Conference
+                                                                 proach for Functionally Correct HDL Generation via LLMs.
+on Innovative Applications of Artificial Intelligence and Fif-
+                                                                 In 2024 IEEE 33rd Asian Test Symposium (ATS), 1–6.
+teenth Symposium on Educational Advances in Artificial In-
+telligence, AAAI’25/IAAI’25/EAAI’25. AAAI Press. ISBN            Shinn, N.; Cassano, F.; Gopinath, A.; Narasimhan, K.; and
+978-1-57735-897-8.                                               Yao, S. 2023. Reflexion: language agents with verbal rein-
+Hu, Y.; Ye, J.; Xu, K.; Sun, J.; Zhang, S.; Jiao, X.; Pan, D.;   forcement learning. In Proceedings of the 37th International
+Zhou, J.; Wang, N.; Shan, W.; Fang, X.; Wang, X.; Guan,          Conference on Neural Information Processing Systems, NIPS
+N.; and Jiang, Z. 2025. UVLLM: An Automated Universal            ’23. Red Hook, NY, USA: Curran Associates Inc.
+RTL Verification Framework using LLMs. In 2025 62nd              Thakur, S.; Ahmad, B.; Pearce, H.; Tan, B.; Dolan-Gavitt,
+ACM/IEEE Design Automation Conference (DAC), 1–7.                B.; Karri, R.; and Garg, S. 2024a. VeriGen: A Large Lan-
+Liao, Y.; Adegbija, T.; and Lysecky, R. 2025. Are LLMs           guage Model for Verilog Code Generation. ACM Trans. Des.
+Any Good for High-Level Synthesis? In Proceedings of             Autom. Electron. Syst., 29(3).
+the 43rd IEEE/ACM International Conference on Computer-          Thakur, S.; Blocklove, J.; Pearce, H.; Tan, B.; Garg, S.; and
+Aided Design, ICCAD ’24. New York, NY, USA: Association          Karri, R. 2024b. AutoChip: Automating HDL Generation
+for Computing Machinery. ISBN 9798400710773.                     Using LLM Feedback. arXiv:2311.04887.
+Liu, M.; Pinckney, N.; Khailany, B.; and Ren, H. 2023. In-       Tsai, Y.; Liu, M.; and Ren, H. 2024. RTLFixer: Automati-
+vited Paper: VerilogEval: Evaluating Large Language Mod-         cally Fixing RTL Syntax Errors with Large Language Model.
+els for Verilog Code Generation. In 2023 IEEE/ACM Inter-         In Proceedings of the 61st ACM/IEEE Design Automation
+national Conference on Computer Aided Design (ICCAD),            Conference, DAC ’24. New York, NY, USA: Association for
+1–8.                                                             Computing Machinery. ISBN 9798400706011.
+Lu, Y.; Liu, S.; Zhang, Q.; and Xie, Z. 2024. RTLLM: An          Wang, L.; Ma, C.; Feng, X.; Zhang, Z.; Yang, H.; Zhang, J.;
+Open-Source Benchmark for Design RTL Generation with             Chen, Z.; Tang, J.; Chen, X.; Lin, Y.; Zhao, W. X.; Wei, Z.;
+Large Language Model. In 2024 29th Asia and South Pacific        and Wen, J.-R. 2024. A Survey on Large Language Model
+Design Automation Conference (ASP-DAC), 722–727.                 Based Autonomous Agents. Frontiers of Computer Science,
+Madaan, A.; Tandon, N.; Gupta, P.; Hallinan, S.; Gao, L.;        18(6).
+Wiegreffe, S.; Alon, U.; Dziri, N.; Prabhumoye, S.; Yang, Y.;
+                                                                 Wanna, A.; Chen, H.; and Hao, C. 2025. ForgeBench:
+Gupta, S.; Majumder, B. P.; Hermann, K.; Welleck, S.; Yaz-
+                                                                 A Machine Learning Benchmark Suite and Auto-
+danbakhsh, A.; and Clark, P. 2023. SELF-REFINE: iterative
+                                                                 Generation Framework for Next-Generation HLS Tools.
+refinement with self-feedback. In Proceedings of the 37th
+                                                                 arXiv:2504.15185.
+International Conference on Neural Information Processing
+Systems, NIPS ’23. Red Hook, NY, USA: Curran Associates          Xu, K.; Sun, J.; Hu, Y.; Fang, X.; Shan, W.; Wang, X.; and
+Inc.                                                             Jiang, Z. 2025. MEIC: Re-thinking RTL Debug Automation
+Niu, J.; Liu, X.; Niu, D.; Wang, X.; Jiang, Z.; and Guan,        using LLMs. In Proceedings of the 43rd IEEE/ACM Interna-
+N. 2025. ReChisel: Effective Automatic Chisel Code Gen-          tional Conference on Computer-Aided Design, ICCAD ’24.
+eration by LLM with Reflection. In 2025 62nd ACM/IEEE            New York, NY, USA: Association for Computing Machinery.
+Design Automation Conference (DAC), 1–7.                         ISBN 9798400710773.
+Pan, J.; Zhou, G.; Chang, C.-C.; Jacobson, I.; Hu, J.; and       Yao, B.; Wang, N.; Liu, X.; Du, Y.; Hu, Y.; Gao, H.; Jiang,
+Chen, Y. 2025. A Survey of Research in Large Language            Z.; and Guan, N. 2025. ARSP: Automated Repair of Verilog
+Models for Electronic Design Automation. ACM Trans. Des.         Designs via Semantic Partitioning. arXiv:2508.16517.
+Autom. Electron. Syst., 30(3).                                   Yao, S.; Zhao, J.; Yu, D.; Du, N.; Shafran, I.; Narasimhan,
+Pinckney, N.; Deng, C.; Ho, C.-T.; Tsai, Y.-D.; Liu, M.; Zhou,   K. R.; and Cao, Y. 2023. ReAct: Synergizing Reasoning and
+W.; Khailany, B.; and Ren, H. 2025. Comprehensive Verilog        Acting in Language Models. In The Eleventh International
+Design Problems: A Next-Generation Benchmark Dataset             Conference on Learning Representations.
+for Evaluating Large Language Models and Agents on RTL           Zhao, Y.; Huang, D.; Li, C.; Jin, P.; Song, M.; Xu, Y.; Nan,
+Design and Verification. arXiv:2506.14074.                       Z.; Gao, M.; Ma, T.; Qi, L.; Pan, Y.; Zhang, Z.; Zhang, R.;
+Pulavarthi, V.; Nandal, D.; and Dan, D., Soham andPal. 2025.     Zhang, X.; Du, Z.; Guo, Q.; and Hu, X. 2026. CodeV: Em-
+AssertionBench: A Benchmark to Evaluate Large-Language           powering LLMs With HDL Generation Through Multilevel
+Models for Assertion Generation. In Findings of the Asso-        Summarization. IEEE Transactions on Computer-Aided De-
+ciation for Computational Linguistics: NAACL 2025, 8073–         sign of Integrated Circuits and Systems, 45(4): 1893–1906.
+Zhao, Y.; Zhang, H.; Huang, H.; Yu, Z.; and Zhao, J. 2025.
+MAGE: A Multi-Agent Engine for Automated RTL Code
+Generation. In 2025 62nd ACM/IEEE Design Automation
+Conference (DAC), 1–7.
+Zhong, R.; Du, X.; Kai, S.; Tang, Z.; Xu, S.; Zhen, H.-L.;
+Hao, J.; Xu, Q.; Yuan, M.; and Yan, J. 2023. LLM4EDA:
+Emerging Progress in Large Language Models for Electronic
+Design Automation. arXiv:2401.12224.
+

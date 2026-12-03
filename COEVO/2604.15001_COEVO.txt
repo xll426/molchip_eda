@@ -1,0 +1,704 @@
+                                            COEVO: Co-Evolutionary Framework for Joint Functional
+                                         Correctness and PPA Optimization in LLM-Based RTL Generation
+                                                                Heng Ping                               Peiyu Zhang                                  Shixuan Li
+                                                        hping@usc.edu                              pzhang65@usc.edu                             sli97750@usc.edu
+                                               University of Southern California             University of Southern California           University of Southern California
+                                                         United States                                 United States                               United States
+
+                                                                 Wei Yang                              Anzhe Cheng                                 Shukai Duan
+                                                     wyang930@usc.edu                              anzheche@usc.edu                             shukaidu@usc.edu
+                                               University of Southern California             University of Southern California           University of Southern California
+arXiv:2604.15001v2 [cs.AI] 17 Apr 2026
+
+
+
+
+                                                         United States                                 United States                               United States
+
+                                                                                Xiaole Zhang                               Paul Bogdan∗
+                                                                              xiaolezh@usc.edu                          pbogdan@usc.edu
+                                                                       University of Southern California         University of Southern California
+                                                                                 United States                             United States
+                                         Abstract                                                                1   Introduction
+                                         LLM-based RTL code generation methods increasingly target both          The growing complexity of modern integrated circuits has made
+                                         functional correctness and PPA quality, yet existing approaches         manual Register-Transfer Level (RTL) design a costly bottleneck in
+                                         universally decouple the two objectives, optimizing PPA only after      hardware development [2, 3, 14]. Large language models (LLMs)
+                                         correctness is fully achieved. Whether through sequential multi-        [36] offer a promising direction for automating RTL code generation
+                                         agent pipelines, evolutionary search with binary correctness gates,     from natural language specifications [34, 35], with standardized
+                                         or hierarchical reward dependencies, partially correct but architec-    benchmarks such as VerilogEval [15, 21] and RTLLM [17, 18] ac-
+                                         turally promising candidates are systematically discarded. More-        celerating progress. Extensive research has advanced functional
+                                         over, existing methods reduce the multi-objective PPA space to a        correctness through domain-specific fine-tuning [5, 16, 20, 40], re-
+                                         single scalar fitness, obscuring the trade-offs among area, delay,      inforcement learning with tool feedback [28, 31], and multi-agent
+                                         and power. To address these limitations, we propose COEVO, a            frameworks [1, 8, 13, 22, 23, 41]. However, functional correctness
+                                         co-evolutionary framework that unifies correctness and PPA op-          alone is insufficient for practical deployment, as LLM-generated
+                                         timization within a single evolutionary loop. COEVO formulates          RTL frequently exhibits suboptimal PPA compared to engineer-
+                                         correctness as a continuous co-optimization dimension alongside         written implementations [4, 9, 24, 27]. Jointly optimizing functional
+                                         area, delay, and power, enabled by an enhanced testbench that pro-      correctness and PPA quality during spec-to-RTL generation has
+                                         vides fine-grained scoring and detailed diagnostic feedback. An         therefore become an important research direction.
+                                         adaptive correctness gate with annealing allows PPA-promising but          A growing body of work has begun to address PPA quality in
+                                         partially correct candidates to guide the search toward jointly opti-   LLM-based RTL design. RTL-to-RTL methods such as POET [24]
+                                         mal solutions. To preserve the full PPA trade-off structure, COEVO      and SymRTLO [32] improve PPA through evolutionary or symbolic
+                                         employs four-dimensional Pareto-based non-dominated sorting             approaches on existing correct designs, but do not address the spec-
+                                         with configurable intra-level sorting, replacing scalar fitness with-   to-RTL setting where no correct implementation is available. Within
+                                         out manual weight tuning. Evaluated on VerilogEval 2.0 and RTLLM        the spec-to-RTL setting, in-context learning approaches such as
+                                         2.0, COEVO achieves 97.5% and 94.5% Pass@1 with GPT-5.4-mini,           Prompt for Power [9] inject PPA knowledge into prompts, and multi-
+                                         surpassing all agentic baselines across four LLM backbones, while       agent frameworks such as VeriOpt [27] assign dedicated agents for
+                                         attaining the best PPA on 43 out of 49 synthesizable RTLLM designs.     correctness and PPA. However, these sequential pipelines optimize
+                                         Our code is available at https://github.com/hping666/COEVO/.            PPA only after correctness is confirmed, causing the process to
+                                                                                                                 oscillate between functional repair and PPA improvement. Con-
+                                         CCS Concepts                                                            servative modifications yield limited PPA gains, while aggressive
+                                         • Computing methodologies → Artificial intelligence; • Hard-            restructuring risks functional regression. Evolutionary approaches
+                                         ware → Hardware description languages and compilation;                  such as REvolution [19] enable broader design space exploration
+                                         High-level and register-transfer level synthesis.                       through population-based search, but impose a binary correctness
+                                                                                                                 gate that discards all incorrect candidates. Moreover, they reduce
+                                         Keywords                                                                the inherently multi-objective PPA optimization to a single scalar
+                                                                                                                 through weighted-sum aggregation. ChipSeek-R1 [4] incorporates
+                                         RTL code generation, large language models, co-evolutionary opti-
+                                                                                                                 PPA feedback into reinforcement learning training but still sup-
+                                         mization, PPA optimization
+                                                                                                                 presses PPA signals when correctness is not achieved.
+                                         ∗ Corresponding   author.
+                                                                                                                                     Ping et al.
+
+
+   Despite the diversity of paradigms, existing approaches share          mixture-of-agents with multi-path generation, VeriSure [13] in-
+two fundamental limitations. First, all methods decouple correct-         tegrates formal verification with trace-driven temporal analysis,
+ness from PPA optimization: multi-agent approaches optimize PPA           and ACE-RTL [8] combines an RTL-specialized LLM with a fron-
+only after full correctness, evolutionary methods impose a binary         tier reasoning model. These approaches have advanced functional
+gate that discards all incorrect candidates regardless of architectural   correctness but do not systematically improve PPA quality.
+merit, and training-based methods suppress PPA reward when cor-
+rectness fails. Across all paradigms, partially correct designs with
+superior architectural characteristics are systematically discarded,      2.2    PPA-Aware RTL Design with LLMs
+even when they could serve as stepping stones toward jointly op-          A growing body of work seeks to incorporate PPA optimization into
+timal solutions. Second, existing methods reduce multi-objective          LLM-based design flows. In the RTL-to-RTL setting, RTLRewriter
+PPA to a single scalar fitness through weighted-sum aggregation or        [38] employs cost-aware MCTS for rewriting, SymRTLO [32] com-
+proxy metrics, obscuring trade-offs among area, delay, and power          bines LLM-driven dispatching with symbolic reasoning, and POET
+[25] and requiring manual weight tuning without guaranteeing              [24] introduces power-oriented evolutionary optimization. These
+Pareto optimality.                                                        methods require a pre-existing correct implementation and do not
+   To address both limitations, we propose COEVO, a co-evolutionary       address spec-to-RTL generation.
+framework that unifies correctness and PPA optimization within               Within the spec-to-RTL setting, in-context learning methods
+a single evolutionary loop. To overcome the decoupled optimiza-           such as Prompt for Power [9] and LLM-VeriPPA [29] inject PPA
+tion problem, COEVO formulates correctness as a continuous co-            knowledge into prompts or leverage synthesis reports. Multi-agent
+optimization dimension alongside area, delay, and power, enabled          frameworks such as VeriOpt [27] and VeriAgent [30] assign dedi-
+by an enhanced testbench with fine-grained scoring and diagnostic         cated agents for correctness and PPA optimization. Evolutionary
+feedback. An adaptive correctness gate and cross-objective opera-         methods including REvolution [19], EvolVE [11], and VFlow [33]
+tors allow PPA-promising but partially correct candidates to guide        maintain populations and iteratively generate, evaluate, and select
+the search while converging to full correctness. To overcome single-      designs. ChipSeek-R1 [4] incorporates hierarchical PPA reward
+objective scalarization, COEVO employs 4D (four-dimensional)              into reinforcement learning. Despite covering diverse paradigms,
+Pareto-based non-dominated sorting [6] with configurable intra-           these methods share the two limitations discussed in Section 1:
+level sorting that preserves trade-off structure without manual           they decouple correctness from PPA optimization and reduce multi-
+weight tuning. Evaluated on the RTLLM and VerilogEval bench-              objective PPA to a single scalar fitness.
+marks, COEVO achieves state-of-the-art functional correctness
+while producing designs with superior PPA.
+   Our contributions are summarized as follows:
+                                                                          2.3    Evolutionary LLM Frameworks
+     • We propose COEVO, a co-evolutionary framework for LLM-             Combining LLMs with evolutionary computation has emerged as
+       based RTL code generation that jointly optimizes functional        a promising paradigm. FunSearch [26] evolves functions within
+       correctness and PPA, where an adaptive correctness gate            program skeletons, EoH [12] co-evolves code and natural language
+       and cross-objective operators enable partially correct but         heuristics, and EoT [25] formulates LLM reasoning as multi-objective
+       PPA-promising candidates to serve as stepping stones.              optimization using NSGA-II [6]. In the RTL domain, REvolution [19]
+     • We introduce 4D Pareto-based non-dominated sorting with            introduces a dual-population algorithm with adaptive UCB-Softmax
+       configurable intra-level sorting to the spec-to-RTL setting,       operator selection, EvolVE [11] proposes Idea-Guided Refinement
+       preserving PPA trade-off structure and enabling flexible           and MCTS with Structured Testbench Generation, and VFlow [33]
+       preference expression without manual weight tuning.                searches over LLM-invoking DAGs with multi-population coop-
+     • Comprehensive experiments on the RTLLM and VerilogEval             erative MCTS. A critical design choice is the fitness function for
+       benchmarks demonstrate that COEVO achieves state-of-               multi-objective PPA: REvolution uses a weighted sum with man-
+       the-art functional correctness while producing designs with        ual weights, EvolVE uses the area-delay product, VFlow decom-
+       superior PPA metrics.                                              poses into per-objective populations, and POET [24] adopts non-
+                                                                          dominated sorting with power-first ranking but operates in RTL-
+                                                                          to-RTL. COEVO extends non-dominated sorting to spec-to-RTL by
+2 Related Work                                                            introducing correctness as a continuous fourth Pareto dimension
+2.1 LLM-Based RTL Code Generation                                         with configurable intra-level sorting.
+Automating RTL code generation from natural language specifica-
+tions has attracted significant research attention. Domain-specific
+fine-tuning methods include RTLCoder [16], BetterV [20], CodeV            3     Problem Formulation
+[40], OriGen [5], and ScaleRTL [7], while reinforcement learning          Given a natural language hardware specification S, the goal is to
+methods such as VeriRL [28] and VeriReason [31] incorporate com-          generate a Verilog design that achieves both functional correctness
+piler and simulator feedback into training. In parallel, agentic frame-   and favorable PPA quality. Each design candidate is represented as
+works leverage general-purpose LLMs without modifying model               𝐼 = (𝑉 , 𝑐, m), where 𝑉 is the Verilog implementation, 𝑐 ∈ [0, 1] is
+parameters: MAGE [41] and VerilogCoder [10] decompose genera-             the functional correctness score, and m = (𝐴, 𝐷, 𝑃) denotes area,
+tion into specialized roles, VeriMoA [22] introduces quality-guided       critical path delay, and power from logic synthesis.
+COEVO: Co-Evolutionary Framework for Joint Functional Correctness and PPA Optimization in LLM-Based RTL Generation
+
+
+  The ultimate objective is to find a design that is fully functionally             Algorithm 1 COEVO Co-Evolutionary Optimization
+correct while minimizing PPA:                                                       Require: Specification S, population size 𝑁 , offspring count 𝜆,
+                  𝐼 ∗ = arg min m(𝐼 )     s.t. 𝑐 (𝐼 ) = 1                (1)            generations 𝐺, repair budget 𝑅
+                              𝐼
+                                                                                    Ensure: Pareto-optimal design set
+Existing methods treat correctness as a binary prerequisite, optimiz-                1: P0 ← MultiArchInit(S, 𝑁 )
+ing PPA only after 𝑐 = 1. COEVO relaxes this into an unconstrained                   2: Evaluate all 𝐼 ∈ P0 {Section 4.2}
+multi-objective optimization:                                                        3: for 𝑡 = 1 to 𝐺 do
+                   𝐼 ∗ = arg min 1 − 𝑐 (𝐼 ), m(𝐼 )
+                                                   
+                                                                  (2)                4:   𝜃 𝑡 ← AdaptiveGate(𝑡, 𝐺) {Eq. 7}
+                                  𝐼
+                                                                                     5:   O𝑡 ← ∅
+where 1 − 𝑐 captures the distance to full correctness and m is to                    6:   for 𝑗 = 1 to 𝜆 do
+be minimized component-wise. This relaxation allows the evolu-                       7:       Select operator 𝑎 𝑗 via UCB-Softmax {Eq. 4}
+tionary process to leverage partially correct but architecturally                    8:       Select parent(s) from P𝑡 −1
+promising candidates during the search.                                              9:       𝐼 ′ ← LLM(parent(s), 𝑎 𝑗 , S)
+   Collapsing correctness and PPA into a single scalar obscures                     10:       (𝑐 ′, m′ ) ← Evaluate(𝐼 ′ )
+trade-offs among PPA metrics and requires manual weight specifi-                    11:       𝐼 ′ ← SynthRepair(𝐼 ′, S, 𝑅) {if synthesis failed}
+cation. We therefore adopt Pareto dominance to compare candidates,                  12:       O𝑡 ← O𝑡 ∪ {𝐼 ′ }
+where 𝐼𝑎 dominates 𝐼𝑏 (𝐼𝑎 ≻ 𝐼𝑏 ) if and only if:                                    13:       Update UCB reward for 𝑎 𝑗 {Eq. 5}
+                            (
+                              𝑐 𝑎 ≥ 𝑐𝑏 ∧ m𝑎 ≤ m𝑏                                    14:   end for
+              𝐼𝑎 ≻ 𝐼𝑏 ⇐⇒                                       (3)                  15:   P𝑡 ← SurvivorSelect(P𝑡 −1 ∪ O𝑡 , 𝜃 𝑡 , 𝑁 ) {Section 4.3}
+                              𝑐 𝑎 > 𝑐𝑏 ∨ m𝑎 ≠ m𝑏
+                                                                                    16: end for
+where m𝑎 ≤ m𝑏 denotes component-wise inequality (𝐴𝑎 ≤ 𝐴𝑏 ∧                          17: return Pareto front of P𝐺
+𝐷𝑎 ≤ 𝐷𝑏 ∧ 𝑃𝑎 ≤ 𝑃𝑏 ). A design is Pareto optimal if no other feasible
+design dominates it. This formulation places correctness and PPA
+into a unified objective space, enabling joint optimization rather
+than separate stages.                                                               LLM to correct the identified errors while preserving the overall
+                                                                                    architecture, such as repairing carry propagation logic without
+4     COEVO Framework                                                               altering pipelining structure. Simplify reduces design complexity
+Figure 1 illustrates the overall architecture of COEVO. Given a spec-               to escape error-prone implementations, such as replacing deeply
+ification S, the framework maintains a population of 𝑁 candidates                   nested conditional logic with a cleaner state machine encoding.
+and refines them over 𝐺 generations. Each generation consists of                       PPA-oriented operators include Optimize, Restructure, and Ex-
+three stages: offspring generation, where LLM-driven operators pro-                 plore, all targeting hardware efficiency. Optimize leverages synthesis
+duce 𝜆 new candidates from the current population (Section 4.1);                    diagnosis (critical path breakdown, power distribution) to guide
+design evaluation, where each candidate is assessed for correctness                 targeted improvements, such as applying resource sharing when
+through simulation and PPA through synthesis (Section 4.2); and                     duplicated arithmetic units are identified. Restructure focuses on the
+survivor selection, where parents and offspring are combined and re-                critical path, applying transformations such as pipeline insertion
+duced to 𝑁 individuals through Pareto-based selection (Section 4.3).                or carry-lookahead conversion to reduce delay. Explore generates a
+Algorithm 1 summarizes the procedure.                                               fundamentally different architecture from the specification alone,
+                                                                                    promoting population diversity.
+4.1    Offspring Generation                                                            Joint correctness-PPA operators include PPA-aware Fix and
+                                                                                    Architecture Fusion, both simultaneously addressing functional cor-
+4.1.1 Population Initialization. The initial population P0 is con-
+                                                                                    rectness and PPA. PPA-aware Fix repairs functional errors while
+structed to ensure broad architectural diversity, providing a wide
+                                                                                    preserving PPA-beneficial structures identified from synthesis diag-
+starting basis for the evolutionary search. Given the specification
+                                                                                    nosis, such as pipelined datapaths, restricting modifications to only
+S, the LLM identifies applicable architecture strategies from a pre-
+                                                                                    the logic related to failing test cases. Architecture Fusion combines
+defined set K (e.g., behavioral, structural, pipeline, resource-shared,
+                                                                                    two parents with complementary strengths: one contributing its
+FSM-minimized). For each selected strategy 𝑠𝑘 ∈ K, ⌈𝑁 /|K |⌉ can-
+                                                                                    correctness approach and the other its PPA optimization technique,
+didates are generated.
+                                                                                    integrating both advantages into a single offspring.
+4.1.2 Evolutionary Operators. In each generation, 𝜆 offspring are
+produced by applying LLM-driven evolutionary operators to par-                      4.1.3 Adaptive Operator Selection. To balance exploration and ex-
+ents sampled from the current population. Each operator constructs                  ploitation, COEVO employs an adaptive selection mechanism based
+a structured prompt containing the specification S, parent informa-                 on the Upper Confidence Bound (UCB) algorithm. The selection
+tion, and operator-specific instructions embedding domain-specific                  process consists of two components: score computation and reward
+hardware optimization knowledge. COEVO defines seven operators                      assignment. Operators are then sampled proportionally to their
+organized into three categories.                                                    scores via softmax. For each operator 𝑎𝑖 , the selection score is:
+   Correctness-oriented operators include Fix and Simplify, both                                                                 √︄
+targeting functional improvement. Fix takes a single parent along                                                                   ln𝑇
+                                                                                                        Score(𝑎𝑖 ) = 𝑄 (𝑎𝑖 ) + 𝑐                       (4)
+with its diagnostic feedback (failing test cases) and instructs the                                                                  𝑛𝑖
+                                                                                                                                                                                                                  Ping et al.
+
+
+                                                                                  Offspring Generation                                                            Design Evaluation
+       Enhanced TestBench
+                                                Current Population                    Evolutionary Operators                       Of f spring Population                Evaluated Population
+                                                                                          Cor rectness-or iented
+
+
+
+                                                                                              PPA-or iented
+                                        Init.                                                                                                                                                       Function Correct
+  LLM                            REF                                  Select                                             Evolutionary                       Evaluation                              Function False
+                                                                                                                          Operators
+                                                        ··                                Joint cor rectness-PPA
+                                                                                                                                              ··                                  ··
+                                                         ·                                                                                     ·                                   ·                Non-dominated sorting
+                                                                                                                                                                                                    Intra-level ranking
+   I mplement a M ealy FSM
+   detection circuit that detects a                                                                                 Survivor Selection                                                              Ref erence
+   single-bit input I N. ......
+                                                                                                                                                                                                    Agent
+   M odule name:
+      fsm                                                                                                                                                                                           Area
+   I nput por ts:
+      I N: I nput signal to the FSM .                                           Select                                                                                                              Delay
+      ......                                                                   Survivor                                                                      Sorting
+   Output por ts:                                                                                                                                                                                   Power
+     M ATCH: Output signal ......
+                                                                                                                                                                                                    Correctness
+   I mplementation:                                ··                                              ··
+     The module implements an                       ·                                               ·
+     FSM detection.
+     On ever y change in the input                                                                                                                                          0                   G
+     signal (I N) ......                            Next Population                             Evaluated Population               Non-Dominated Sorting               Adaptive Correctness Gate
+
+
+
+Figure 1: Overall architecture of COEVO. The framework iteratively refines a population of design candidates through three
+stages: offspring generation via LLM-driven evolutionary operators, design evaluation for correctness and PPA, and survivor
+selection through an adaptive correctness gate followed by 4D Pareto-based non-dominated sorting.
+
+
+where 𝑄 (𝑎𝑖 ) is the average historical reward, 𝑛𝑖 is the selection                                                        4.2.1 Fine-Grained Correctness Evaluation. A key enabler of co-
+count of 𝑎𝑖 , 𝑇 is the total selections across all operators, and 𝑐 is                                                     evolutionary optimization is measuring functional correctness as a
+the exploration coefficient. The first term favors higher-reward                                                           continuous quantity rather than a binary outcome. We construct an
+operators (exploitation) while the second encourages less-selected                                                         enhanced testbench for each design that provides both a continuous
+ones (exploration).                                                                                                        score and detailed diagnostic feedback. The enhanced testbench is
+   The reward signal is category-specific, reflecting each operator                                                        generated by analyzing the specification with the LLM to derive
+category’s optimization intent:                                                                                            comprehensive test scenarios covering boundary conditions, typical
+                                                                                                                           operations, and corner cases. Input stimuli are simulated through a
+                 
+                 
+                  1 if 𝑎𝑖 ∈ A𝑐 and 𝑐 ′ > 𝑐 parent                                                                         golden reference implementation provided by the benchmark to ob-
+                  1 if 𝑎𝑖 ∈ A𝑝 and m′ < mparent ∧ 𝑐 ′ ≥ 𝑐 parent
+                 
+                 
+                                                                                                                          tain expected outputs, forming a set of 𝑇 test cases. The correctness
+       𝑟 (𝑎𝑖 ) =                                                                                              (5)          score is defined as:
+                 
+                  1 if 𝑎𝑖 ∈ A 𝑗 and 𝑐 ′ > 𝑐 parent ∧ m′ < mparent
+                 
+                                                                                                                                                                                      𝑝 (𝐼 )
+                                                                                                                                                                       𝑐 (𝐼 ) =
+                  0 otherwise
+                                                                                                                                                                                                                         (6)
+                                                                                                                                                                                        𝑇
+where A𝑐 , A𝑝 , and A 𝑗 denote the correctness-oriented, PPA-oriented,                                                     where 𝑝 (𝐼 ) is the number of passed test cases. For each failing case,
+and joint operator sets, 𝑐 ′ and m′ are the offspring’s correctness                                                        the testbench reports the expected and actual signal values, provid-
+and PPA, and 𝑐 parent and mparent are the parent’s. Correctness opera-                                                     ing actionable diagnostic feedback for the evolutionary operators
+tors are rewarded for any correctness improvement, PPA operators                                                           and the repair mechanism.
+for PPA gains without correctness regression, and joint operators
+only when both objectives improve. This category-specific design                                                           4.2.2 PPA Evaluation. Each candidate is submitted to logic synthe-
+enables the framework to naturally shift resource allocation from                                                          sis to obtain PPA metrics m(𝐼 ) = (𝐴, 𝐷, 𝑃) representing area, critical
+correctness-focused to PPA-focused operators as the population                                                             path delay, and power. The synthesis log is parsed to extract a struc-
+matures.                                                                                                                   tured diagnosis including cell count, critical path composition, and
+                                                                                                                           resource utilization, which serves as optimization guidance for
+4.1.4 Synthesis Repair. Offspring that fail logic synthesis undergo                                                        PPA-oriented operators. Candidates that fail synthesis are assigned
+a repair process. The synthesis error diagnosis (e.g., multi-driver                                                        m = ⊥; during non-dominated sorting (Section 4.3), such candi-
+conflicts, logic optimized to zero cells) is combined with the specifi-                                                    dates are treated as dominated on all PPA dimensions, effectively
+cation into a repair prompt. The repair is attempted up to 𝑅 times,                                                        relegating them to lower Pareto levels while still allowing their
+and the repaired candidate replaces the original only if synthesis                                                         correctness score to influence selection.
+succeeds without correctness regression.
+                                                                                                                           4.3          Survivor Selection
+4.2      Design Evaluation                                                                                                 After evaluation, the combined candidate pool P𝑡 −1 ∪ O𝑡 is reduced
+Each candidate is evaluated along two dimensions: functional cor-                                                          to 𝑁 survivors to form the next-generation population P𝑡 . This
+rectness and PPA quality.                                                                                                  process consists of two stages: adaptive correctness gating and 4D
+COEVO: Co-Evolutionary Framework for Joint Functional Correctness and PPA Optimization in LLM-Based RTL Generation
+
+
+Pareto-based non-dominated sorting with configurable intra-level                    RQ1: How does COEVO compare with existing agentic and training-
+ranking.                                                                            based methods in functional correctness?
+                                                                                    RQ2: How well does COEVO perform in PPA optimization com-
+4.3.1 Adaptive Correctness Gate. At each generation 𝑡, an adaptive
+                                                                                    pared to existing methods on synthesizable designs?
+threshold 𝜃 𝑡 determines the minimum correctness required for a
+                                                                                    RQ3: What is the contribution of each core component to the
+candidate to enter the selection pool:
+                                                                                    overall performance?
+                                                   𝑡 𝛼
+                 𝜃 𝑡 = 𝜃 min + (𝜃 max − 𝜃 min ) ·                (7)                RQ4: How does the co-evolutionary process jointly optimize cor-
+                                                   𝐺                                rectness and PPA over generations?
+where 𝜃 min and 𝜃 max define the threshold range and 𝛼 controls the
+annealing schedule. The gated candidate pool is defined as:
+                                                                                    5.1     Experimental Setup
+                   P 𝜃 = {𝐼 ∈ P𝑡 −1 ∪ O𝑡 | 𝑐 (𝐼 ) ≥ 𝜃 𝑡 }                (8)
+                                                                                    Benchmarks. We evaluate on two standard spec-to-RTL bench-
+   The rationale behind this annealing mechanism is twofold. In                     marks: VerilogEval 2.0 [21] (156 design tasks covering combina-
+early generations, the threshold is set low, allowing partially correct             tional and sequential circuits) and RTLLM 2.0 [18] (50 design tasks
+candidates with promising architectural characteristics to survive                  spanning arithmetic modules, control logic, and datapath circuits).
+and influence the population’s evolutionary direction. This is criti-               During our experiments, we identified and corrected a small num-
+cal because a design that passes most test cases while exhibiting                   ber of specification ambiguities and testbench inconsistencies in
+favorable PPA may carry architectural insights that benefit subse-                  both benchmarks to ensure fair evaluation across all methods.
+quent generations through crossover and mutation. As evolution                      LLM Backbones. For the agentic method comparison, we evaluate
+progresses, the threshold gradually increases, steering the popu-                   with four OpenAI models: GPT-4o-mini, GPT-4.1-mini, GPT-5-mini,
+lation toward full correctness. This smooth transition avoids the                   and GPT-5.4-mini. To compare with training-based methods that
+abrupt information loss caused by a hard binary correctness gate,                   operate on smaller open-source models, we additionally evaluate
+which would immediately discard all partially correct candidates                    COEVO with Qwen2.5-Coder-7B. All baselines are evaluated under
+regardless of their architectural quality.                                          the same backbone for fair comparison.
+                                                                                    Baselines. For functional correctness evaluation (RQ1), we com-
+4.3.2 Pareto-Based Non-Dominated Sorting. The gated pool P 𝜃 is
+                                                                                    pare against two categories of methods. Among agentic methods,
+reduced to 𝑁 survivors to form P𝑡 through three steps:
+                                                                                    we include I/O prompting, VeriOpt [27], VeriAgent [30], Verilog-
+    (1) Non-dominated sorting. The pool is partitioned into Pareto
+                                                                                    Coder [10], VeriMoA [22], REvolution [19], and EvolVE [11]. Among
+levels F1, F2, . . . , F𝐿 via the dominance relation ≻ (Eq. 3), where F1
+                                                                                    training-based methods, we include SFT models (RTLCoder [16],
+is the Pareto front and subsequent levels represent lower quality.
+                                                                                    OriGen [5], HaVen [37]) and SFT+RL models (VeriRL [28], QiMeng-
+This 4D formulation handles the interplay between correctness
+                                                                                    SALV [39], CodeV-R1 [42]). For PPA comparison (RQ2), we compare
+and PPA: a candidate with 𝑐 = 0.95 and strong PPA may be non-
+                                                                                    against EvolVE, VeriAgent, and REvolution on RTLLM 2.0 using
+dominated with respect to a candidate with 𝑐 = 1.0 and moderate
+                                                                                    GPT-5.4-mini as the backbone.
+PPA, preserving both as viable evolutionary building blocks.
+                                                                                    Evaluation Metrics. Functional correctness is measured by Pass@𝑘
+    (2) Intra-level ranking. Within each Pareto level F𝑘 , individ-
+                                                                                    (𝑘 ∈ {1, 5, 10}) computed over 𝑁 = 10 independent runs per design
+uals are ranked according to a configurable criterion. The default
+                                                                                    using the original benchmark testbenches, following the standard
+is correctness in descending order, but the criterion can be set to
+                                                                                    unbiased estimator [22]. PPA quality is evaluated through logic
+any PPA metric (e.g., power in ascending order for power-oriented
+                                                                                    synthesis using Yosys and power analysis using OpenSTA with the
+optimization) or a secondary non-dominated sorting on a subset
+                                                                                    NanGate 45nm standard cell library. We report area (𝜇m2 ), critical
+of objectives. This configurability allows the framework to express
+                                                                                    path delay (ns), and power (𝜇W).
+different optimization preferences without modifying its overall
+                                                                                    Hyperparameters. COEVO uses population size 𝑁 = 10, offspring
+structure.
+                                                                                    count 𝜆 = 10, maximum generations 𝐺 = 10, and repair budget
+    (3) Proportional slot allocation. Survivors are allocated across
+                                                                                    𝑅 = 3. The adaptive gate parameters are 𝜃 min = 0.25, 𝜃 max = 1.0,
+Pareto levels proportionally to their priority. Each level F𝑘 receives
+                                                                                    𝛼 = 2.0. The UCB exploration coefficient is 𝑐 = 2.0. All LLM calls
+a number of slots determined by its weight 𝑤𝑘 = 1/(𝑘 + 1):
+                                                  !                                 use temperature 0.8 and top_p 0.95.
+                                        𝑤𝑘
+                          𝑠𝑘 = round Í𝐿        ·𝑁                     (9)
+                                        𝑙=1 𝑤𝑙                                      5.2     Functional Correctness (RQ1)
+Higher-priority levels receive more slots, concentrating selection                  Comparison with Agentic Methods. Table 1 presents the func-
+pressure on the Pareto front while retaining representatives from                   tional correctness comparison across four LLM backbones on Ver-
+lower levels for diversity. Slots within each level are filled according            ilogEval 2.0 and RTLLM 2.0. COEVO achieves the highest Pass@𝑘
+to the intra-level ranking. When a level contains fewer candidates                  across all backbone and benchmark configurations. With GPT-5.4-
+than its allocated slots, the surplus cascades to the next level.                   mini, COEVO attains 97.5% Pass@1 on VerilogEval 2.0, surpassing
+                                                                                    the strongest baseline EvolVE by 1.7 percentage points. On the
+5    Experiments                                                                    more challenging RTLLM 2.0 benchmark, the improvement is par-
+We conduct comprehensive experiments to evaluate COEVO by                           ticularly pronounced: COEVO consistently outperforms the second-
+addressing four research questions:                                                 best method by 5.1 to 6.4 points in Pass@1 across all four backbones,
+                                                                                                                                                                                      Ping et al.
+
+
+Table 1: Functional correctness comparison with agentic methods across four LLM backbones. All values are reported as Pass@𝑘
+(%). Bold indicates the best result per backbone. Green numbers indicate improvement over I/O prompting.
+
+                                       GPT-4o-mini                                                                                  GPT-4.1-mini
+                        VerilogEval 2.0 (%)                     RTLLM 2.0 (%)                                        VerilogEval 2.0 (%)                        RTLLM 2.0 (%)
+    Method                                                                                       Method
+                   Pass@1 Pass@5 Pass@10                  Pass@1 Pass@5 Pass@10                                 Pass@1 Pass@5 Pass@10                  Pass@1     Pass@5 Pass@10
+    I/O               52.4         65.2         68.6         47.2         61.3         64.0      I/O              62.8          78.5      82.7            57.6         70.7         74.0
+    VeriOpt         60.7 ↑8.3    66.4 ↑1.2    71.9 ↑3.3    56.4 ↑9.2    62.3 ↑1.0    68.0 ↑4.0   VeriOpt        74.2 ↑11.4    81.8 ↑3.3 84.9 ↑2.2       67.4 ↑9.8    74.1 ↑3.4    76.8 ↑2.8
+    VeriAgent      72.4 ↑20.0   77.8 ↑12.6   80.8 ↑12.2   67.9 ↑20.7   73.0 ↑11.7   76.3 ↑12.3   VeriAgent      82.1 ↑19.3    85.3 ↑6.8 89.8 ↑7.1      74.3 ↑16.7    77.5 ↑6.8    81.9 ↑7.9
+    VerilogCoder   74.2 ↑21.8   79.9 ↑14.7   81.3 ↑12.7   68.2 ↑21.0   74.4 ↑13.1   76.7 ↑12.7   VerilogCoder   85.8 ↑23.0    88.1 ↑9.6 91.6 ↑8.9      76.1 ↑18.5   81.2 ↑10.5    83.3 ↑9.3
+    VeriMoA        73.4 ↑21.0   80.5 ↑15.3   82.6 ↑14.0   69.6 ↑22.4   76.3 ↑15.0   78.2 ↑14.2   VeriMoA        86.0 ↑23.2   90.3 ↑11.8 92.1 ↑9.4      77.5 ↑19.9   82.2 ↑11.5   84.7 ↑10.7
+    REvolution     77.9 ↑25.5   82.8 ↑17.6   83.8 ↑15.2   74.7 ↑27.5   78.3 ↑17.0   80.4 ↑16.4   REvolution     89.3 ↑26.5   91.1 ↑12.6 92.4 ↑9.7      80.5 ↑22.9   83.3 ↑12.6   85.7 ↑11.7
+    EvolVE         80.7 ↑28.3   85.6 ↑20.4   87.5 ↑18.9   78.1 ↑30.9   80.8 ↑19.5   82.6 ↑18.6   EvolVE         91.3 ↑28.5   93.3 ↑14.8 95.2 ↑12.5     83.8 ↑26.2   86.2 ↑15.5   88.7 ↑14.7
+    COEVO          86.5 ↑34.1   88.4 ↑23.2   89.2 ↑20.6   83.2 ↑36.0   87.2 ↑25.9   88.6 ↑24.6   COEVO          94.4 ↑31.6   96.8 ↑18.3 97.4 ↑14.7     90.2 ↑32.6   93.7 ↑23.0   94.2 ↑20.2
+                                       GPT-5-mini                                                                                   GPT-5.4-mini
+                        VerilogEval 2.0 (%)                     RTLLM 2.0 (%)                                        VerilogEval 2.0 (%)                        RTLLM 2.0 (%)
+    Method                                                                                       Method
+                   Pass@1 Pass@5 Pass@10                  Pass@1 Pass@5 Pass@10                                 Pass@1 Pass@5 Pass@10                  Pass@1     Pass@5 Pass@10
+    I/O              64.2          79.7         83.6        58.5          71.6         76.0      I/O              66.8          81.2         85.9        64.4       80.0       82.0
+    VeriOpt        78.2 ↑14.0    82.2 ↑2.5    86.7 ↑3.1   71.5 ↑13.0    74.5 ↑2.9    79.9 ↑3.9   VeriOpt        81.2 ↑14.4    89.7 ↑8.5    87.9 ↑2.0   76.3 ↑11.9 83.6 ↑3.6 84.2 ↑2.2
+    VeriAgent      84.9 ↑20.7    88.6 ↑8.9    90.7 ↑7.1   77.1 ↑18.6    81.3 ↑9.7    83.9 ↑7.9   VeriAgent      92.2 ↑25.4   93.8 ↑12.6    95.7 ↑9.8   83.2 ↑18.8 86.2 ↑6.2 88.1 ↑6.1
+    VerilogCoder   89.2 ↑25.0   92.3 ↑12.6   94.1 ↑10.5   78.4 ↑19.9   82.7 ↑11.1    84.6 ↑8.6   VerilogCoder   94.1 ↑27.3   95.8 ↑14.6   96.4 ↑10.5   82.8 ↑18.4 86.3 ↑6.3 88.9 ↑6.9
+    VeriMoA        88.1 ↑23.9   91.4 ↑11.7    93.2 ↑9.6   80.3 ↑21.8   84.1 ↑12.5   86.5 ↑10.5   VeriMoA        93.8 ↑27.0   95.2 ↑14.0   96.1 ↑10.2   84.2 ↑19.8 88.3 ↑8.3 89.8 ↑7.8
+    REvolution     90.4 ↑26.2   92.5 ↑12.8   94.9 ↑11.3   82.4 ↑23.9   85.9 ↑14.3   88.2 ↑12.2   REvolution     93.5 ↑26.7   94.7 ↑13.5   96.9 ↑11.0   85.4 ↑21.0 88.6 ↑8.6 90.6 ↑8.6
+    EvolVE         93.9 ↑29.7   95.1 ↑15.4   96.7 ↑13.1   85.4 ↑26.9   88.5 ↑16.9   90.9 ↑14.9   EvolVE         95.8 ↑29.0   97.2 ↑16.0   97.8 ↑11.9   88.2 ↑23.8 92.1 ↑12.1 93.4 ↑11.4
+    COEVO          95.1 ↑30.9   97.2 ↑17.5   97.9 ↑14.3   92.1 ↑33.6   94.8 ↑23.2   95.7 ↑19.7   COEVO          97.5 ↑30.7   98.8 ↑17.6   99.3 ↑13.4   94.5 ↑30.1 96.9 ↑16.9 97.6 ↑15.6
+
+
+Table 2: Comparison with training-based methods. All training-based models use 7B-scale open-source LLMs. COEVO uses the
+same Qwen2.5-Coder-7B backbone without any fine-tuning. First , second , and third best results are highlighted.
+
+                                Model                                       Size                 VerilogEval 2.0 (%)                                    RTLLM 2.0 (%)
+                                                                                         Pass@1          Pass@5          Pass@10             Pass@1           Pass@5             Pass@10
+                   RTLCoder-Mistral                                          7B            35.6           37.7               45.2              38.7             41.8                47.6
+    SFT            RTLCoder-DeepSeek-Coder                                  6.7B           39.7           46.0               53.4              40.8             49.8                54.7
+                   OriGen-DeepSeek-Coder                                     7B            51.2           56.8               61.7              41.1             58.5                62.7
+                   HaVen-CodeQwen1.5                                         7B            55.4           62.8               68.7              51.0             60.9                64.3
+                   VeriRL-DeepSeek-Coder                                    6.7B           64.6           71.8               74.3              58.6             66.3                68.8
+    SFT+RL         VeriRL-CodeQwen2.5                                        7B            66.3           73.4               75.9              61.5             68.9                71.1
+                   QiMeng-SALV                                               7B            64.4           74.9               77.2              61.8             71.4                76.2
+                   CodeV-R1                                                  7B            68.6           78.5               81.4              68.4             79.2                82.1
+    Agentic        COEVO (Qwen2.5-Coder-7B)                                  7B            72.7           77.8               80.2              74.5             80.8                84.2
+
+
+indicating that the co-evolutionary mechanism is especially effec-                                 74.5% on RTLLM 2.0, outperforming all training-based baselines in-
+tive on complex designs where correctness and architectural quality                                cluding CodeV-R1 (68.6% and 68.4%), the strongest SFT+RL method,
+are more tightly coupled.                                                                          by 4.1 and 6.1 points respectively. This result demonstrates that
+   The advantage of COEVO is consistent across LLM backbones.                                      COEVO’s inference-time evolutionary optimization can surpass the
+Even with the weakest backbone GPT-4o-mini, COEVO achieves                                         gains from domain-specific model training, while remaining com-
+86.5% Pass@1 on VerilogEval 2.0, outperforming EvolVE (80.7%) by                                   plementary to training-based approaches since fine-tuned models
+5.8 points and REvolution (77.9%) by 8.6 points. Notably, COEVO                                    can serve as the backbone LLM within the COEVO framework.
+with GPT-4o-mini (86.5% on VerilogEval 2.0) surpasses all baselines
+using the stronger GPT-4.1-mini backbone except EvolVE (91.3%),
+demonstrating that the framework’s architectural innovations can
+partially compensate for weaker LLM capability. As the backbone                                    5.3     PPA Quality (RQ2)
+strengthens, COEVO continues to scale effectively, reaching 99.3%                                  Table 3 presents the per-design PPA comparison on RTLLM 2.0
+Pass@10 on VerilogEval 2.0 with GPT-5.4-mini.                                                      using GPT-5.4-mini. Among 49 designs (excluding unsynthesizable
+Comparison with Training-Based Methods. Table 2 compares                                           clk_generator), COEVO produces functionally correct and synthe-
+COEVO against SFT and SFT+RL methods, all operating on 7B-                                         sizable designs for 48, compared to 46 for EvolVE, 44 for VeriAgent,
+scale open-source models. Without any fine-tuning, COEVO with                                      and 45 for REvolution. On designs such as freq_divbyfrac, all
+Qwen2.5-Coder-7B achieves 72.7% Pass@1 on VerilogEval 2.0 and                                      three baselines fail to produce a correct design, while COEVO suc-
+                                                                                                   ceeds, demonstrating that the co-evolutionary framework main-
+                                                                                                   tains functional correctness while pursuing PPA optimization.
+  COEVO: Co-Evolutionary Framework for Joint Functional Correctness and PPA Optimization in LLM-Based RTL Generation
+
+
+ Table 3: Per-design PPA comparison on RTLLM 2.0 using GPT-5.4-mini. Green indicates the best PPA product (𝐴 × 𝐷 × 𝑃) per
+ design. ✗ indicates no functionally correct and synthesizable design was produced.
+
+
+       Design                       Reference                       EvolVE                     VeriAgent                    REvolution              COEVO
+                                Area Delay Power              Area Delay      Power        Area Delay Power              Area Delay Power     Area Delay                   Power
+       JC_counter              340.48   0.10   299           340.48    0.10      299      340.48   0.10   299           340.48  0.10    299 340.48    0.10                    299
+       LFSR                     25.00   0.14   26.7           24.47    0.16      27.2      24.47   0.16   27.2           24.47  0.16    27.2  25.00   0.14                    26.7
+       LIFObuffer              228.23   0.34   372           228.23    0.34      372      227.70   0.36   271           227.70  0.36    271 197.90    0.39                    226
+       RAM                     474.81   0.22   607           470.82    0.24      608      447.68   0.32   454           447.68  0.32    454 435.97    0.31                    420
+       ROM                      21.81   0.21   10.1           21.81    0.21      10.1      21.81   0.21   10.1           20.22  0.15    14.7  20.22   0.15                    14.7
+       accu                    230.62   0.49   726           230.62    0.49      726      218.39   0.49   693           217.85  0.49    680 231.95    0.49                    152
+       adder_16bit              96.82   0.59   61.5           96.82    0.59      61.5      97.89   0.57   60.1           97.89  0.57    60.1  93.90   0.55                    61.9
+       adder_32bit             208.54   0.87   138           239.40    0.64      158      191.79   1.03   119           239.40  0.64    158 191.79    1.02                    119
+       adder_8bit               48.94   0.31   29.0           55.06    0.27      34.1      55.06   0.27   34.1           55.06  0.27    34.1  55.06   0.27                    34.1
+       adder_bcd                42.83   0.31   36.5           33.52    0.29      31.8      32.45   0.28   32.9           33.52  0.29    31.8  32.19   0.28                    31.0
+       adder_pipe_64bit       2529.39   0.83  2910          1480.82    1.07     1630     1480.82   1.07  1630          1480.82  1.07   1630 994.31    0.66                   1100
+       alu                    1952.97   1.93   847          1190.35    1.74      578     1280.79   1.35   643          1191.15  1.52    566 1219.08   1.44                    592
+       asyn_fifo              1099.91   0.33  1600                ✗       ✗         ✗          ✗      ✗      ✗               ✗     ✗       ✗      ✗      ✗                       ✗
+       barrel_shifter           39.37   0.17   14.1           39.10    0.17      16.0      39.10   0.17   16.0           39.10  0.17    16.0  39.10   0.17                    16.0
+       calendar                164.12   0.42   136           168.38    0.39      136      152.42   0.38   136           168.38  0.39    136 139.65    0.38                    127
+       comparator_3bit          11.97   0.15   5.69           13.83    0.08      6.13      11.70   0.10   5.24           13.83  0.08    6.13  11.70   0.09                    5.22
+       comparator_4bit          18.89   0.16   8.91           17.02    0.12      8.19      17.29   0.12   7.60           17.02  0.12    8.19  16.49   0.11                    7.09
+       counter_12               34.85   0.24   98.6           34.85    0.24      98.6      34.85   0.24   98.6           34.85  0.24    98.6  35.91   0.16                    109
+       div_16bit               737.62   5.64 22600           747.46    5.33    25700      748.79   5.40 24300           747.46  5.33 25700 737.62     5.64                  22600
+       edge_detect              18.35   0.12   18.4           18.35    0.12      18.4      18.09   0.11   18.4           18.09  0.11    18.4  12.77   0.10                    10.2
+       fixed_point_adder       472.95   1.23   401           464.70    0.98      385      464.70   0.98   385           472.95  1.23    401 469.76    0.98                    394
+       fixed_point_subtractor 587.86    1.24   487           582.27    1.13      479      508.06   1.37   420           582.27  1.13    479 520.03    0.99                    401
+       float_multi            5980.48   2.32 65900          4846.25    2.07    41300     4846.25   2.07 41300          4846.25  2.07 41300 4234.99    3.47                  23900
+       freq_div                116.24   0.39   110            91.24    0.32      95.9      91.24   0.30   95.8           91.24  0.32    95.9  82.19   0.34                    72.3
+       freq_divbyeven           31.65   0.21   43.7           38.57    0.27      43.9          ✗      ✗      ✗               ✗     ✗       ✗  19.15   0.17                    21.7
+       freq_divbyfrac           48.41   0.20   40.1               ✗       ✗         ✗          ✗      ✗      ✗               ✗     ✗       ✗  30.32   0.21                    38.2
+       freq_divbyodd            58.52   0.62   64.7               ✗       ✗         ✗          ✗      ✗      ✗               ✗     ✗       ✗  58.52   0.62                    64.7
+       fsm                      45.49   0.18   52.4           36.97    0.13      42.5      25.80   0.18   27.4           36.97  0.13    42.5  26.07   0.14                    20.8
+       instr_reg               117.04   0.16   129           117.04    0.16      129      117.04   0.16   129           117.04  0.16    129 117.31    0.14                    129
+       multi_16bit             951.48   1.98  1250           530.14    0.79     1920      530.14   0.79  1920           530.14  0.79   1920 560.73    0.74                    747
+       multi_8bit              525.35   1.62   852           525.35    1.62      852      345.27   1.19  1360           329.04  0.74    455 330.37    0.74                    450
+       multi_booth_8bit        414.96   0.79   598           414.43    0.78      600      417.89   0.75   574           417.89  0.75    574 265.20    0.71                    186
+       multi_pipe_4bit         171.57   0.34   189           171.57    0.34      189      171.57   0.29   196           149.23  0.31    175 163.59    0.28                    173
+       multi_pipe_8bit         866.36   0.79   854           926.48    0.47     1770      866.36   0.79   854           866.36  0.79    854 924.08    0.48                    911
+       parallel2serial          48.68   0.20   46.3           48.68    0.20      46.3      47.88   0.16   56.8           44.16  0.19    41.4  19.95   0.16                    25.8
+       pe                     3649.52   1.72 35700          3649.52    1.72    35700     3649.52   1.72 35700          3651.91  1.70 35600 3392.83    1.72                  30100
+       pulse_detect             29.26   0.15   34.9           29.26    0.15      34.9      28.73   0.25   15.5           11.70  0.10    9.81   6.65   0.12                    5.15
+       radix2_div              414.43   0.59   362           286.75    0.35      858           ✗      ✗      ✗          286.75  0.35    858 414.43    0.59                    362
+       right_shifter            36.18   0.08   37.5           36.18    0.08      37.5      36.18   0.08   37.5           36.18  0.08    37.5  36.18   0.08                    37.5
+       ring_counter             46.82   0.10   56.2           46.82    0.10      56.2      46.82   0.10   56.2           46.82  0.10    56.2  32.45   0.18                    30.1
+       sequence_detector        36.44   0.15   38.6           27.40    0.22      36.4      27.40   0.22   36.4           36.44  0.15    38.6  23.14   0.14                    22.2
+       serial2parallel         156.14   0.41   219           163.86    0.52      169      156.14   0.41   219           156.14  0.41    219 154.01    0.33                    157
+       signal_generator         69.16   0.37   26.5           69.96    0.33      26.6      67.30   0.34   26.5           61.18  0.31    26.4  38.84   0.22                    18.5
+       square_wave             102.14   0.48   252           102.41    0.48      268      102.14   0.48   252            97.62  0.47    257   88.84   0.45                    257
+       sub_64bit               406.45   2.16   272           411.77    2.09      276      404.59   2.08   255           404.05  2.07    254 498.48    0.87                    324
+       synchronizer             65.97   0.17   59.9           65.97    0.17      59.9      60.65   0.17   55.2           55.33  0.17    50.4  50.01   0.14                    45.2
+       traffic_light           161.20   0.37   538           161.20    0.37      538      161.20   0.37   538           161.20  0.37    538 132.73    0.38                    562
+       up_down_counter         219.45   0.67   689           219.45    0.67      689      219.45   0.67   689           184.34  0.55    583 160.40    0.50                    372
+       width_8to16             186.73   0.25   319           186.73    0.24      319      186.73   0.25   319           186.73  0.24    319 180.88    0.24                    311
+
+
+                                                                        Func. Pass (/49)                  PPA Win (/49)             PPA Tie (/49)             PPA Lose (/49)
+                   48                    46                                                     47                        45                        47
+                                                                   43
+Count (/40)
+
+
+
+
+              40        37                                                                           34
+                                                                        31                                                     32                        32
+              30                              26
+              20                                        18
+                                                                                   11                                                                               11
+              10             6    6                 5                         7                             6   9                      7 10                     6
+               0
+                     Full COEV
+                              O
+                                            w/o 4D ND
+                                                        S
+                                                                       nced Testb
+                                                                                        ench               Operators      w/o Adapti
+                                                                                                                                      ve Gate                  Arch Init
+                                                               w/o Enha                        w/o Joint                                        w/o Multi-
+
+  Figure 2: Ablation study on RTLLM 2.0 using GPT-5.4-mini. Each group of bars reports Func. Pass, PPA Win, PPA Tie, and PPA
+  Lose (out of 49 designs) against the best baseline per design.
+
+
+     We evaluate PPA quality using the composite metric 𝐴 × 𝐷 × 𝑃                          achieves the best PPA product on 43 out of 49 designs, substantially
+  [30], where lower values indicate better overall efficiency. COEVO                       outperforming the reference implementations (8), REvolution (5),
+                                                                                                                                                                    Ping et al.
+
+
+
+                           Corr.                       1.000
+                  70                                                                                                                                                  1.0
+                           Power                                                                                                                            1.000
+                           Delay                                                                                                58.3                     58.3
+                  60       Area 0.864                                                               Operator: Restructure
+PPA Improvement (%)
+
+
+
+                                                                                                 FSM shift-register matching
+                                                                                                                                                                      0.8
+
+
+
+
+                                                                                                                                                                            Correctness Score
+                                                                                                                                           Operator: Optimize
+                  50                                            Operator: PPA-aware Fix   46.9                         46.9             Bit-level: eq AND/NOT
+                                                                 Fix bugs, preserve PPA
+                  40              Operator: Structural Init                               43.3                         43.3                                           0.6
+                                  Generate initial RTL design                                                                   42.7                     42.7
+                  30                             27.8                             27.8
+                                  23.8                                                                                          22.2                     22.2         0.4
+                           21.5
+                  20                                    18.2               18.2
+                                  18.2           16.4                             16.4    16.7                         16.7                                           0.2
+                  10
+                   0
+                   00               1              2               3               4       5               6            7         8           9           10          0.0
+                                                                                          Generation
+     Figure 3: Co-evolutionary trajectory of COEVO on fsm from RTLLM 2.0. The left axis shows PPA improvement (%) over the
+     reference design for area, delay, and power. The right axis shows the correctness score. Key evolutionary operators and their
+     effects are annotated at each transition point.
+
+
+    VeriAgent (3), and EvolVE (4). The advantage is particularly evident                                  w/o 4D NDS causes the largest PPA degradation (Win: 37→26,
+    on designs where targeted optimization yields significant gains:                                   Lose: 6→18), which confirms that 4D Pareto-based non-dominated
+    for accu, COEVO reduces power by 79.1% over the reference while                                    sorting is the most critical component: collapsing PPA into a single
+    maintaining comparable area and delay, demonstrating the ability                                   scalar prevents the framework from preserving trade-off diversity
+    to exploit specific optimization opportunities through PPA-oriented                                across area, delay, and power, leading to suboptimal selection deci-
+    operators guided by synthesis diagnosis. For fsm, COEVO achieves                                   sions throughout the evolutionary process. w/o Enhanced Test-
+    42.7% area, 22.2% delay, and 60.3% power reduction simultaneously,                                 bench produces the largest correctness drop (Func. Pass: 48→43,
+    illustrating how the co-evolutionary mechanism enables broad ar-                                   PPA Win: 37→31), as the reduced test case coverage and coarser
+    chitectural restructuring while preserving correctness through the                                 diagnostic feedback weaken the guidance available to evolutionary
+    adaptive gate and joint operators. These improvements stem from                                    operators while diminishing the discriminative power of correct-
+    the core design of COEVO: allowing PPA-promising candidates                                        ness as a Pareto dimension. w/o Adaptive Gate and w/o Multi-
+    with partial correctness to survive and guide the population toward                                Arch Init both reduce PPA Win to 32, where removing the gate al-
+    architecturally superior solutions that are subsequently refined                                   lows low-quality candidates to dilute selection pressure (Func. Pass:
+    to full correctness. The 4D Pareto-based selection further enables                                 48→45) and removing diverse initialization limits the starting archi-
+    COEVO to preserve diverse trade-off solutions across area, delay,                                  tectural coverage (Func. Pass: 48→47). w/o Joint Operators shows
+    and power without collapsing into a single scalar, avoiding the pre-                               the smallest degradation (PPA Win: 37→34, Func. Pass: 48→47),
+    mature convergence caused by weighted-sum fitness aggregation                                      indicating that the remaining operators can address correctness
+    used in existing evolutionary methods.                                                             and PPA, though the absence of cross-objective operators weakens
+                                                                                                       the coupling between the two objectives.
+
+     5.4                Ablation Study (RQ3)                                                           5.5     Case Study (RQ4)
+    We evaluate five ablation configurations on RTLLM 2.0 using GPT-                                   Figure 3 traces the co-evolutionary trajectory on the fsm design
+    5.4-mini, each removing one component from the full COEVO                                          from RTLLM 2.0. In generation 1, Structural Init produces a five-
+    framework: (1) w/o 4D NDS, replacing 4D non-dominated sort-                                        state FSM with 𝑐 = 0.864 and PPA improvements of 18.2% area,
+    ing with binary correctness split and weighted-sum PPA fitness;                                    23.8% delay, and 21.5% power. This partially correct candidate
+    (2) w/o Enhanced Testbench, using the original benchmark test-                                     survives through the adaptive correctness gate and propagates
+    bench with fewer test cases and less detailed feedback; (3) w/o                                    its architectural advantages to subsequent generations, embody-
+    Joint Operators, removing PPA-aware Fix and Architecture Fu-                                       ing the co-evolutionary principle where PPA-promising designs
+    sion; (4) w/o Adaptive Gate, removing the correctness threshold                                    serve as stepping stones rather than being discarded. In genera-
+    so all candidates directly enter non-dominated sorting; and (5) w/o                                tion 2, PPA-aware Fix repairs the transition logic to 𝑐 = 1.0 with
+    Multi-Arch Init, using only a single behavioral strategy for initial-                              minimal structural changes, preserving the inherited PPA quality.
+    ization. Figure 2 reports Func. Pass and PPA Win/Tie/Lose counts                                   In generation 5, Restructure replaces the FSM with shift-register-
+    out of 49 designs, where each design is compared against the best re-                              based pattern matching, yielding area (43.3%) and power (46.9%)
+    sult among all baselines and designs that fail functional correctness                              gains through broad architectural exploration. In generation 8, Op-
+    are counted as PPA Lose.                                                                           timize decomposes the comparator into AND/NOT gate-level logic,
+COEVO: Co-Evolutionary Framework for Joint Functional Correctness and PPA Optimization in LLM-Based RTL Generation
+
+
+pushing power to 58.3% and delay to 22.2% through fine-grained                                  Syntax Tree (AST)-Based Waveform Tracing Tool. In Proceedings of the AAAI
+circuit refinement. This trajectory demonstrates how COEVO’s                                    Conference on Artificial Intelligence, Vol. 39. 300–307.
+                                                                                         [11]   Wei-Po Hsin, Ren-Hao Deng, Yao-Ting Hsieh, En-Ming Huang, and Shih-Hao
+co-evolutionary mechanisms work in concert: the adaptive gate                                   Hung. 2026. EvolVE: Evolutionary Search for LLM-based Verilog Generation and
+preserves promising candidates, joint operators bridge correctness                              Optimization. arXiv:2601.18067
+                                                                                         [12]   Fei Liu, Xialiang Tong, Mingxuan Yuan, Xi Lin, Fu Luo, Zhenkun Wang, Zhichao
+and PPA, and the evolutionary search naturally transitions from                                 Lu, and Qingfu Zhang. 2024. Evolution of Heuristics: Towards Efficient Automatic
+functional repair to architectural optimization.                                                Algorithm Design Using Large Language Model. arXiv:2401.02051
+                                                                                         [13]   Jiale Liu, Taiyu Zhou, and Tianqi Jiang. 2026. Veri-Sure: A Contract-Aware Multi-
+                                                                                                Agent Framework with Temporal Tracing and Formal Verification for Correct RTL
+6    Conclusion                                                                                 Code Generation. arXiv:2601.19747
+                                                                                         [14]   Mingjie Liu, Teodor-Dumitru Ene, Robert Kirby, Chris Cheng, Nathaniel Pinck-
+We presented COEVO, a co-evolutionary framework for LLM-based                                   ney, Rongjian Liang, Jonah Alben, Himyanshu Anand, Sanmitra Banerjee, Ismet
+RTL code generation that jointly optimizes functional correctness                               Bayraktaroglu, and Bonita Bhaskaran. 2023. ChipNemo: Domain-Adapted LLMs
+and PPA within a unified evolutionary loop. An enhanced test-                                   for Chip Design. arXiv:2311.00176
+                                                                                         [15]   Mingjie Liu, Nathaniel Pinckney, Brucek Khailany, and Haoxing Ren. 2023. Ver-
+bench enables continuous correctness scoring, which serves as                                   ilogEval: Evaluating Large Language Models for Verilog Code Generation. In
+the foundation for formulating correctness as a co-optimization                                 2023 IEEE/ACM International Conference on Computer Aided Design (ICCAD).
+                                                                                                IEEE, 1–8.
+dimension alongside area, delay, and power. This continuous for-                         [16]   Shang Liu, Wenji Fang, Yao Lu, Qijun Zhang, Hongce Zhang, and Zhiyao Xie.
+mulation overcomes the decoupled optimization limitation shared                                 2024. RTLCoder: Outperforming GPT-3.5 in Design RTL Generation with Our
+by existing methods. An adaptive correctness gate with annealing                                Open-Source Dataset and Lightweight Solution. In 2024 IEEE LLM Aided Design
+                                                                                                Workshop (LAD). IEEE, 1–5.
+allows partially correct but architecturally promising candidates                        [17]   Shang Liu, Yao Lu, Wenji Fang, Mengming Li, and Zhiyao Xie. 2024. OpenLLM-
+to guide the evolutionary search, while cross-objective operators                               RTL: Open Dataset and Benchmark for LLM-Aided Design RTL Generation. In
+strengthen the coupling between correctness and PPA. To overcome                                Proceedings of the 43rd IEEE/ACM International Conference on Computer-Aided
+                                                                                                Design. 1–9.
+single-objective scalarization, COEVO employs four-dimensional                           [18]   Yao Lu, Shang Liu, Qijun Zhang, and Zhiyao Xie. 2024. RTLLM: An Open-Source
+Pareto-based non-dominated sorting with configurable intra-level                                Benchmark for Design RTL Generation with Large Language Model. In 2024 29th
+                                                                                                Asia and South Pacific Design Automation Conference (ASP-DAC). IEEE, 722–727.
+sorting, preserving PPA trade-off structure without manual weight                        [19]   Kyungjun Min, Kyumin Cho, Junhwan Jang, and Seokhyeong Kang. 2026. REvolu-
+tuning. Experiments on VerilogEval 2.0 and RTLLM 2.0 demon-                                     tion: An Evolutionary Framework for RTL Generation Driven by Large Language
+strate that COEVO achieves state-of-the-art functional correctness                              Models. In 2026 31st Asia and South Pacific Design Automation Conference (ASP-
+                                                                                                DAC). IEEE, 282–288.
+across four LLM backbones, while attaining the best PPA on 43 out                        [20]   Zehua Pei, Hui-Ling Zhen, Mingxuan Yuan, Yu Huang, and Bei Yu. 2024. BetterV:
+of 49 synthesizable RTLLM designs. Ablation studies confirm the                                 Controlled Verilog Generation with Discriminative Guidance. arXiv:2402.03375
+contribution of each component, and a case study illustrates the                         [21]   Nathaniel Pinckney, Christopher Batten, Mingjie Liu, Haoxing Ren, and Brucek
+                                                                                                Khailany. 2025. Revisiting VerilogEval: A Year of Improvements in Large-
+co-evolutionary dynamics.                                                                       Language Models for Hardware Code Generation. ACM Transactions on Design
+                                                                                                Automation of Electronic Systems 30, 6 (2025), 1–20.
+                                                                                         [22]   Heng Ping, Arijit Bhattacharjee, Peiyu Zhang, Shixuan Li, Wei Yang, Anzhe
+References                                                                                      Cheng, Xiaole Zhang, Jesse Thomason, Ali Jannesari, Nesreen Ahmed, and
+ [1] Armin Abdollahi, Saeid Shokoufa, Negin Ashrafi, Mehdi Kamal, and Massoud                   Paul Bogdan. 2025. VeriMoA: A Mixture-of-Agents Framework for Spec-to-HDL
+     Pedram. 2026. HDLFORGE: A Two-Stage Multi-Agent Framework for Efficient                    Generation. arXiv:2510.27617
+     Verilog Code Generation with Adaptive Model Escalation. arXiv:2603.04646            [23]   Heng Ping, Shixuan Li, Peiyu Zhang, Anzhe Cheng, Shukai Duan, Nikos
+ [2] Jason Blocklove, Siddharth Garg, Ramesh Karri, and Hammond Pearce. 2023.                   Kanakaris, Xiongye Xiao, Wei Yang, Shahin Nazarian, Andrei Irimia, and Paul
+     Chip-Chat: Challenges and Opportunities in Conversational Hardware Design.                 Bogdan. 2025. HDLCoRe: A Training-Free Framework for Mitigating Hallucina-
+     In 2023 ACM/IEEE 5th Workshop on Machine Learning for CAD (MLCAD). IEEE,                   tions in LLM-Generated HDL. In 2025 IEEE International Conference on LLM-Aided
+     1–6.                                                                                       Design (ICLAD). IEEE, 108–116.
+ [3] Kaiyan Chang, Ying Wang, Haimeng Ren, Mengdi Wang, Shengwen Liang, Yinhe            [24]   Heng Ping, Peiyu Zhang, Zhenkun Wang, Shixuan Li, Anzhe Cheng, Wei Yang,
+     Han, Huawei Li, and Xiaowei Li. 2023. ChipGPT: How Far Are We from Natural                 Paul Bogdan, and Shahin Nazarian. 2026. POET: Power-Oriented Evolutionary
+     Language Hardware Design. arXiv:2305.14019                                                 Tuning for LLM-Based RTL PPA Optimization. arXiv:2603.19333
+ [4] Zhirong Chen, Kaiyan Chang, Zhuolin Li, Xinyang He, Chujie Chen, Cangyuan           [25]   Biqing Qi, Zhouyi Qian, Yiang Luo, Junqi Gao, Dong Li, Kaiyan Zhang, and
+     Li, Mengdi Wang, Haobo Xu, Yinhe Han, and Ying Wang. 2025. ChipSeek-R1:                    Bowen Zhou. 2024. Evolution of Thought: Diverse and High-Quality Reasoning
+     Generating Human-Surpassing RTL with LLM via Hierarchical Reward-Driven                    via Multi-Objective Optimization. arXiv:2412.07779
+     Reinforcement Learning. arXiv:2507.04736                                            [26]   Bernardino Romera-Paredes, Mohammadamin Barekatain, Alexander Novikov,
+ [5] Fan Cui, Chenyang Yin, Kexing Zhou, Youwei Xiao, Guangyu Sun, Qiang Xu,                    Matej Balog, M. Pawan Kumar, Emilien Dupont, Francisco J. R. Ruiz, Jordan S.
+     Qipeng Guo, Yun Liang, Xingcheng Zhang, Dawn Song, and Dahua Lin. 2024.                    Ellenberg, Pengming Wang, Omar Fawzi, Pushmeet Kohli, and Alhussein Fawzi.
+     OriGen: Enhancing RTL Code Generation with Code-to-Code Augmentation                       2024. Mathematical Discoveries from Program Search with Large Language
+     and Self-Reflection. In Proceedings of the 43rd IEEE/ACM International Conference          Models. Nature 625, 7995 (2024), 468–475.
+     on Computer-Aided Design. 1–9.                                                      [27]   Kimia Tasnia, Alexander Garcia, Tasnuva Farheen, and Sazadur Rahman. 2025.
+ [6] Kalyanmoy Deb, Amrit Pratap, Sameer Agarwal, and T. A. M. T. Meyarivan. 2002.              VeriOpt: PPA-Aware High-Quality Verilog Generation via Multi-Role LLMs. In
+     A Fast and Elitist Multiobjective Genetic Algorithm: NSGA-II. IEEE Transactions            2025 IEEE/ACM International Conference On Computer Aided Design (ICCAD).
+     on Evolutionary Computation 6, 2 (2002), 182–197.                                          IEEE, 1–9.
+ [7] Chenhui Deng, Yun-Da Tsai, Guan-Ting Liu, Zhongzhi Yu, and Haoxing Ren.             [28]   Fu Teng, Miao Pan, Xuhong Zhang, Zhezhi He, Yiyao Yang, Xinyi Chai, Mengnan
+     2025. ScaleRTL: Scaling LLMs with Reasoning Data and Test-Time Compute for                 Qi, Liqiang Lu, and Jianwei Yin. 2025. VERIRL: Boosting the LLM-based Verilog
+     Accurate RTL Code Generation. In 2025 ACM/IEEE 7th Symposium on Machine                    Code Generation via Reinforcement Learning. In 2025 IEEE/ACM International
+     Learning for CAD (MLCAD). IEEE, 1–9.                                                       Conference On Computer Aided Design (ICCAD). IEEE, 1–9.
+ [8] Chenhui Deng, Zhongzhi Yu, Guan-Ting Liu, Nathaniel Pinckney, Brucek                [29]   Kiran Thorat, Jiahui Zhao, Yaotian Liu, Amit Hasan, Hongwu Peng, Xi Xie,
+     Khailany, and Haoxing Ren. 2026. ACE-RTL: When Agentic Context Evolution                   Bin Lei, and Caiwen Ding. 2025. LLM-VeriPPA: Power, Performance, and Area
+     Meets RTL-Specialized LLMs. arXiv:2602.10218                                               Optimization Aware Verilog Code Generation with Large Language Models. In
+ [9] Kevin Immanuel Gubbi, Marcus Halm, Sarbani Kumar, Arvind Sudarshan, Pa-                    2025 ACM/IEEE 7th Symposium on Machine Learning for CAD (MLCAD). IEEE,
+     van Dheeraj Kota, Mohammadnavid Tarighat, Avesta Sasan, and Houman Homay-                  1–7.
+     oun. 2025. Prompting for Power: Benchmarking Large Language Models for              [30]   Yaoxiang Wang, Qi Shi, ShangZhan Li, Qingguo Hu, Xinyu Yin, Bo Guo, Xu Han,
+     Low-Power RTL Design Generation. In 2025 ACM/IEEE 7th Symposium on Ma-                     Maosong Sun, and Jinsong Su. 2026. VeriAgent: A Tool-Integrated Multi-Agent Sys-
+     chine Learning for CAD (MLCAD). IEEE, 1–7.                                                 tem with Evolving Memory for PPA-Aware RTL Code Generation. arXiv:2603.17613
+[10] Chia-Tung Ho, Haoxing Ren, and Brucek Khailany. 2025. VerilogCoder: Au-             [31]   Yiting Wang, Guoheng Sun, Wanghao Ye, Gang Qu, and Ang Li. 2025. VeriReason:
+     tonomous Verilog Coding Agents with Graph-Based Planning and Abstract                      Reinforcement Learning with Testbench Feedback for Reasoning-Enhanced Verilog
+                                                                                                                                                                Ping et al.
+
+
+     Generation. arXiv:2505.11849                                                     [37] Yiyao Yang, Fu Teng, Pengju Liu, Mengnan Qi, Chenyang Lv, Ji Li, Xuhong
+[32] Yiting Wang, Wanghao Ye, Ping Guo, Yexiao He, Ziyao Wang, Bowei Tian, Shwai           Zhang, and Zhezhi He. 2025. HAVEN: Hallucination-Mitigated LLM for Verilog
+     He, Guoheng Sun, Ziqian Shen, Shaohan Chen, Anurag Srivastava, and Ang                Code Generation Aligned with HDL Engineers. In 2025 Design, Automation &
+     Li. 2025. SymRTLO: Enhancing RTL Code Optimization with LLMs and Neuron-              Test in Europe Conference (DATE). IEEE, 1–7.
+     Inspired Symbolic Reasoning. arXiv:2504.10369                                    [38] Xufeng Yao, Yiwen Wang, Xing Li, Yingzhao Lian, Ran Chen, Lei Chen, Mingxuan
+[33] Yangbo Wei, Zhen Huang, Lei He, Li Huang, Ting-Jung Lin, and Wei W. Xing.             Yuan, Hong Xu, and Bei Yu. 2024. RTLRewriter: Methodologies for Large Models
+     2026. VFlow: Discovering Optimal Agentic Workflows for Verilog Generation. In         Aided RTL Code Optimization. In Proceedings of the 43rd IEEE/ACM International
+     2026 31st Asia and South Pacific Design Automation Conference (ASP-DAC). IEEE,        Conference on Computer-Aided Design. 1–7.
+     355–361.                                                                         [39] Yang Zhang, Rui Zhang, Jiaming Guo, Lei Huang, Di Huang, Yunpu Zhao,
+[34] Kangwei Xu, Denis Schwachhofer, Jason Blocklove, Ilia Polian, Peter Domanski,         Shuyao Cheng, Pengwei Jin, Chongxiao Li, Zidong Du, Xing Hu, and Yunji
+     Dirk Pflüger, Siddharth Garg, Ramesh Karri, Ozgur Sinanoglu, Johann Knechtel,         Chen. 2025. QiMeng-SALV: Signal-Aware Learning for Verilog Code Generation.
+     and Zhizi Zhao. 2025. Large Language Models (LLMs) for Electronic Design              arXiv:2510.19296
+     Automation (EDA). arXiv:2508.20030                                               [40] Yang Zhao, Di Huang, Chongxiao Li, Pengwei Jin, Muxin Song, Yinan Xu, Ziyuan
+[35] Guang Yang, Wei Zheng, Xiang Chen, Dong Liang, Peng Hu, Yukui Yang, Shao-             Nan, Mingzhe Gao, Tuo Ma, Lei Qi, and Yansong Pan. 2025. CodeV: Empow-
+     hang Peng, Zhi Li, Jian Feng, Xin Wei, and Kunyuan Sun. 2025. Large Lan-              ering LLMs with HDL Generation Through Multi-Level Summarization. IEEE
+     guage Model for Verilog Code Generation: Literature Review and the Road Ahead.        Transactions on Computer-Aided Design of Integrated Circuits and Systems (2025).
+     arXiv:2512.00020                                                                 [41] Yujie Zhao, Hejia Zhang, Hanxian Huang, Zhongming Yu, and Jishen Zhao. 2025.
+[36] Wei Yang, Muyan Weng, Jiacheng Pang, Defu Cao, Heng Ping, Peiyu Zhang,                MAGE: A Multi-Agent Engine for Automated RTL Code Generation. In 2025
+     Shixuan Li, Yue Zhao, Qiang Yang, Mengdi Wang, et al. 2025. Toward Evolution-         62nd ACM/IEEE Design Automation Conference (DAC). IEEE, 1–7.
+     ary Intelligence: LLM-based Agentic Systems with Multi-Agent Reinforcement       [42] Yaoyu Zhu, Di Huang, Hanqi Lyu, Xiaoyun Zhang, Chongxiao Li, Wenxuan Shi,
+     Learning. Available at SSRN 5819182 (2025).                                           Yutong Wu, Jie Mu, Jiahao Wang, Yang Zhao, and Pengwei Jin. 2025. QiMeng-
+                                                                                           CodeV-R1: Reasoning-Enhanced Verilog Generation. arXiv:2505.24183
+

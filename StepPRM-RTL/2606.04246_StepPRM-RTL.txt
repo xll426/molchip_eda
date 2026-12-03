@@ -1,0 +1,525 @@
+                                                      StepPRM-RTL: Stepwise Process-Reward Guided LLM
+                                                            Fine-Tuning for Enhanced RTL Synthesis
+                                                Prashanth Vijayaraghavan                                          Apoorva Nitsure                                       Luyao Shi
+                                                       prashanthv@ibm.com                                    Apoorva.Nitsure@ibm.com                               luyao.shi@ibm.com
+                                                           IBM Research                                           IBM Research                                        IBM Research
+                                                         San Jose, CA, USA                                      San Jose, CA, USA                                   San Jose, CA, USA
+
+                                                                                        Ehsan Degan                                   Vandana Mukherjee
+                                                                                    edehgha@us.ibm.com                                  vandana@us.ibm.com
+                                                                                        IBM Research                                        IBM Research
+                                                                                      San Jose, CA, USA                                   San Jose, CA, USA
+arXiv:2606.04246v1 [cs.AI] 2 Jun 2026
+
+
+
+
+                                        Abstract                                                                                Keywords
+                                        Automatic generation of RTL code for digital hardware designs                           RTL code generation, Verilog, VHDL, large language models, re-
+                                        remains challenging due to long-horizon reasoning, multi-step de-                       inforcement learning, process reward modeling, stepwise reason-
+                                        pendencies, and strict correctness constraints in Verilog and VHDL.                     ing, Monte Carlo Tree Search, MCTS, LLM, RL, RAFT, retrieval-
+                                        We present StepPRM-RTL, a novel framework that combines step-                           augmented fine-tuning, hardware design automation.
+                                        wise trajectory modeling, process-reward modeling (PRM), and                            ACM Reference Format:
+                                        retrieval-augmented fine-tuning (RAFT) to enhance both the func-                        Prashanth Vijayaraghavan, Apoorva Nitsure, Luyao Shi, Ehsan Degan,
+                                        tional correctness and reasoning fidelity of LLM-based RTL code                         and Vandana Mukherjee. 2026. StepPRM-RTL: Stepwise Process-Reward
+                                        generation. StepPRM-RTL constructs stepwise reasoning trajecto-                         Guided LLM Fine-Tuning for Enhanced RTL Synthesis. In 63rd ACM/IEEE De-
+                                        ries from canonical solutions, where each step contains a rationale                     sign Automation Conference (DAC ’26), July 26–29, 2026, Long Beach, CA, USA.
+                                        and incremental code modification. A Process Reward Model (PRM)                         ACM, New York, NY, USA, 7 pages. https://doi.org/10.1145/3770743.3804218
+                                        evaluates intermediate steps, providing dense feedback that guides
+                                        reinforcement-style updates during RAFT fine-tuning. Monte Carlo                        1    Introduction
+                                        Tree Search (MCTS) explores alternative reasoning paths, enrich-                        Automating Register–Transfer Level (RTL) code generation remains
+                                        ing the training dataset with high-quality trajectories. This inte-                     a central challenge in Electronic Design Automation (EDA). Unlike
+                                        gration of stepwise and outcome-aware rewards allows the model                          general-purpose programming, RTL demands not only syntactic
+                                        to learn both how and why to construct correct RTL, improving                           correctness but also precise temporal, concurrent, and structural
+                                        long-horizon reasoning beyond standard supervised or outcome-                           behaviors that govern circuit functionality. A single misaligned
+                                        based training. Experimental evaluation on benchmark Verilog and                        state update or improperly gated enable path can propagate across
+                                        VHDL datasets demonstrates that StepPRM-RTL outperforms the                             modules, breaking the datapath despite remaining syntactically
+                                        best prior methods by over 10% in functional correctness and reason-                    valid. Consequently, generating semantically and functionally cor-
+                                        ing fidelity metrics. Ablation studies confirm that the combination                     rect Verilog/VHDL code is both high-impact and underexplored,
+                                        of PRM-guided rewards and stepwise trajectory exploration is key                        with immediate relevance to industrial design productivity.
+                                        to its performance. StepPRM-RTL generalizes across RTL languages                           Current RTL generation approaches [3, 5, 8, 10, 17], primarily
+                                        and provides a scalable framework for high-fidelity, interpretable                      rely on supervised learning over code corpora, capturing surface-
+                                        code generation, establishing a new standard for LLM-assisted hard-                     level patterns but not the reasoning sequence required to assemble
+                                        ware design automation.                                                                 correct control and datapath logic. Outcome-driven methods [1,
+                                                                                                                                20] evaluate correctness only at the final design level, offering no
+                                        CCS Concepts                                                                            supervision for intermediate decisions, such as structuring reset
+                                                                                                                                logic, aligning control-path transitions, or coordinating enables
+                                        • Hardware → Hardware description languages and com-
+                                                                                                                                across always blocks. As a result, these models struggle with long-
+                                        pilation; • Computing methodologies → Natural language
+                                                                                                                                horizon dependencies and cannot reliably shape multi-step design
+                                        generation.
+                                                                                                                                trajectories.
+                                                                                                                                   Recent advances in software code generation attempt to ad-
+                                                                                                                                dress these issues by introducing process reward models (PRMs) for
+                                                                                                                                intermediate-step scoring [9, 22]. However, these PRMs operate at
+                                                                                                                                the token level, which is fundamentally mismatched to hardware se-
+                                                                                                                                mantics: meaningful RTL decisions often span statements, modules,
+                                        This work is licensed under a Creative Commons Attribution 4.0 International License.   and signal groups, making token-level credit assignment noisy and
+                                        DAC ’26, Long Beach, CA, USA                                                            unstable. Moreover, structured search techniques such as Monte-
+                                        © 2026 Copyright held by the owner/author(s).
+                                        ACM ISBN 979-8-4007-2254-7/2026/07                                                      Carlo Tree Search (MCTS), widely used in reasoning-intensive
+                                        https://doi.org/10.1145/3770743.3804218                                                 domains [7, 15], remain largely unexplored for RTL synthesis.
+DAC ’26, July 26–29, 2026, Long Beach, CA, USA                                                                                                       Vijayaraghavan et al.
+
+
+   To address these limitations, we propose StepPRM-RTL, a                           To supervise intermediate reasoning quality, we define a Step-
+reasoning-aware RTL generation framework that introduces step-                    level Process Reward Model (StepPRM) 𝑉𝜙 (𝑒𝑡 , 𝑐𝑡 −1, 𝑥) that assigns a
+level supervision aligned with hardware semantics. Each reasoning                 semantic score to each step, reflecting structural correctness, consis-
+step consists of an interpretable rationale paired with its corre-                tency with RTL design intent, and alignment with hardware seman-
+sponding code edit, enabling a Process Reward Model (StepPRM)                     tics. Final correctness is assessed by an outcome reward 𝑅out (𝑐𝑇 )
+to evaluate choices at the granularity of meaningful RTL behavior.                based on compilation, simulation, and testbench verification. In this
+StepPRM further supports PRM-guided MCTS exploration, where                       work, we leverage two types of datasets: an in-house RTL-IR corpus
+the generator proposes alternative reasoning paths for the same                   comprising combinations of spec, code and summary and derived
+specification, and MCTS evaluates them using step-level rewards                   stepwise trajectories, used to train both 𝜋𝜃 and 𝑉𝜙 ; and Verilog-
+and lightweight synthesizability checks. This produces a diverse                  Eval and VHDL-Eval, two strictly held-out benchmarks used only
+set of high-value trajectories that extend beyond supervised decom-               for evaluation of generalization and functional correctness.
+positions while remaining grounded in verifiable hardware logic.
+Finally, StepPRM-RTL integrates these trajectories into a Retrieval-              2.1        Objective
+Augmented Fine-Tuning (RAFT) framework [24]. RAFT retrieves                       Our goal is to learn a reasoning-aware policy that produces high-
+canonical reasoning steps from similar designs and uses StepPRM-                  quality trajectories with sound intermediate decisions and correct
+based intermediate rewards to stabilize policy refinement. This                   final implementations. Formally, we maximize the expected trajec-
+integrates step-level reasoning supervision, structured trajectory                tory value: max𝜃 E𝜏∼𝜋𝜃 (· |𝑥 ) [V (𝜏)] , where the value of a trajectory
+exploration, and retrieval-based context into a single coherent train-            combines step-level and outcome-level rewards:
+ing pipeline, enabling effective long-horizon RTL code generation.
+                                                                                                                  𝑇
+                                                                                                                 ∑︁
+                                                                                                    V (𝜏) = 𝛼           𝑉𝜙 (𝑒𝑡 , 𝑐𝑡 −1, 𝑥) + 𝛽 𝑅out (𝑐𝑇 ),            (1)
+   Figure 1 summarizes the workflow: (1) extract canonical stepwise                                              𝑡 =1
+trajectories; (2) expand the reasoning space using StepPRM-guided
+MCTS; (3) refine StepPRM on the expanded trajectory set; and                      with 𝛼 and 𝛽 weighting semantic reasoning quality and final func-
+(4) update the generator using RAFT with step-level rewards. This                 tionality. This formulation provides dense, hardware-aligned super-
+iterative loop jointly improves both the policy and the reward model              vision for long-horizon RTL construction.
+while maintaining semantic alignment with RTL design principles.
+Our contributions are summarized as follows:                                      3 Methodology: StepPRM-RTL Framework
+Step-Level Process Rewarding for RTL: We introduce StepPRM-                       3.1 Overview
+RTL, the first framework to define and score semantically meaning-                We propose StepPRM-RTL1 , an RL-guided framework for gen-
+ful intermediate reasoning steps for HDL, resolving the mismatch                  erating correct RTL designs from natural-language or structured
+between token-level scoring and hardware-level behaviors.                         specifications. StepPRM-RTL models RTL generation as a sequence
+Unified Reasoning Pipeline: We propose an integrated pipeline                     of semantically meaningful design steps and integrates four tightly
+combining StepPRM-guided MCTS exploration with RAFT-based                         coupled components: (i) stepwise trajectory construction from canon-
+policy refinement, enabling stable long-horizon credit assignment                 ical RTL code to obtain high-quality reasoning demonstrations,
+and retrieval-grounded reasoning.                                                 (ii) a Step-level Process Reward Model (StepPRM) 𝑉𝜙 that assigns
+Comprehensive Evaluation: Extensive experiments on Verilog                        semantic scores to intermediate design decisions, (iii) PRM-guided
+and VHDL benchmarks demonstrate significant improvements in                       Monte-Carlo Tree Search (MCTS) to explore alternative reasoning
+step-level reasoning quality, pass@k, functional correctness, and                 paths and collect diverse, high-value trajectories, and (iv) retrieval-
+generalization over supervised and reward-based baselines.                        augmented fine-tuning (RAFT) that refines the generation policy
+                                                                                  𝜋𝜃 using retrieved trajectories combined with StepPRM rewards.
+                                                                                  The framework operates as an iterative loop: canonical RTL im-
+2    Problem Formulation
+                                                                                  plementations are first decomposed into stepwise trajectories to
+We study the task of generating functionally correct Register–Transfer            bootstrap the StepPRM. The initial PRM guides MCTS exploration
+Level (RTL) designs from behavioral specifications. Let 𝑥 denote an               to generate diverse, high-value reasoning trajectories beyond the
+input specification (e.g., a natural-language description of module               canonical examples. These trajectories are then used to refine the
+behavior) and let 𝑐 ★ be a corresponding canonical Verilog/VHDL im-               PRM, improving its ability to assign semantically meaningful in-
+plementation. Instead of treating HDL generation as flat token pre-               termediate rewards. Finally, the generation policy 𝜋𝜃 is updated
+diction, we model RTL construction as a sequence of semantically                  through RAFT fine-tuning, combining retrieved trajectory context
+meaningful design steps. Each step is represented as 𝑒𝑡 = (𝑟𝑡 , 𝛿𝑡 ),             with StepPRM scores to reinforce correct intermediate reasoning.
+where 𝑟𝑡 is a natural-language rationale describing a hardware de-                This loop, consisting of trajectory collection, followed by PRM
+sign decision (such as adding synchronous reset or propagating                    refinement, and then policy updates, repeats until convergence, en-
+enables), and 𝛿𝑡 is the code edit applied to the current partial im-              suring continuous improvement of both the reward model and the
+plementation. Applying edits sequentially produces partial designs                generator. By unifying interpretable step supervision, structured
+𝑐 0, 𝑐 1, . . . , 𝑐𝑇 with 𝑐𝑡 = 𝛿𝑡 (𝑐𝑡 −1 ), where 𝑐 0 is empty or templated and   exploration, and reward-guided policy refinement, StepPRM-RTL
+𝑐𝑇 is the final design. A trajectory is thus 𝜏 = ⟨𝑒 1, . . . , 𝑒𝑇 ⟩, gener-       enhances long-horizon reasoning fidelity and final RTL correctness.
+ated by a policy model 𝜋𝜃 (𝑒𝑡 | 𝑥, 𝑐𝑡 −1 ) that conditions on both the
+specification and the evolving design state.                                      1 Short   for Step-level Process Reward Model for RTL Synthesis
+StepPRM-RTL: Stepwise Process-Reward Guided LLM Fine-Tuning for Enhanced RTL Synthesis                                                                                   DAC ’26, July 26–29, 2026, Long Beach, CA, USA
+
+
+                                                                                                                                     Selected
+                                                                                                 MCTS Exploration                   Trajectory   Accumulate Trajectory
+
+
+
+
+                                                             Proposed step !! (policy prior)
+                                                                                               Expands Rollouts → Selects                τ           D"#!$ ← (x, C, -, '! , RTL)
+                                                                                                    Best Trajectory
+                                                                                                Candidate step
+                                                                                                                     Reward "!           Trajectory Dataset $"#!$
+                                                                                                  for scoring                                                                         Training
+                                                                                                                                                                                       Loop
+
+                                                                                               StepPRM Evaluator "ɸ                                        RAFT-RL
+                                                                                               Scores #$"% "! → '"()'* '!            Reward "!     Updates Policy /% using τ
+                                                                                                                                                      1 ← 2345(θ, τ, '! , Vɸ )
+                                                                                                                                 Policy Update: Update weights # ,
+
+
+
+                            Specification             Policy Model !!                                            During
+                                                                                                                                      Output RTL
+                            (e.g., 8-bit Counter)   Proposes Next RTL Step "!                               Inference                    Inference
+
+
+
+
+                               RTL Index/DB         Retrieved Examples
+                                                     Top-K Results: Context C
+
+
+
+
+                      Figure 1: Overall Workflow of StepPRM-RTL: Training Loop (Top) and Inference (Center).
+
+
+3.2    Stepwise Trajectory Construction                                                                                   step 𝑒𝑡★ as preferable to perturbed or low-quality steps 𝑒˜𝑡 generated
+The first component of StepPRM-RTL is Stepwise Trajectory Con-                                                            by the model or obtained via syntactic mutations. For each                train-
+struction, which decomposes canonical RTL implementations into                                                            ing instance, we form a pair: (𝑥, 𝑒 1:𝑡 −1, 𝑒𝑡★), (𝑥, 𝑒 1:𝑡 −1, 𝑒˜𝑡 ) , with the
+semantically meaningful intermediate design steps. Given a spec-                                                          preference label 𝑒𝑡★ ≻ 𝑒˜𝑡 . StepPRM is trained using the standard
+ification 𝑥 and its canonical RTL implementation 𝑐 ★ (Verilog or                                                          preference-ranking objective (Bradley–Terry / logistic preference
+VHDL), we generate a stepwise trajectory, 𝜏 = ⟨𝑒 1, 𝑒 2, . . . , 𝑒𝑇 ⟩,                                                    model) widely used in reward modeling and RLHF [4, 14]:
+where 𝑒𝑡 = (𝑠𝑡 , 𝛿𝑡 ), with each step 𝑒𝑡 pairing a human- or model-
+                                                                                                                                                                                                
+                                                                                                                                 LPRM = −E log 𝜎 𝑉𝜙 (𝑥, 𝑒 1:𝑡 −1, 𝑒𝑡★) − 𝑉𝜙 (𝑥, 𝑒 1:𝑡 −1, 𝑒˜𝑡 ) ,
+generated rationale statement 𝑠𝑡 and the corresponding code edit
+𝛿𝑡 applied to a partial implementation 𝑐𝑡 −1 . The final partial imple-                                                   where 𝜎 (·) is the sigmoid function. This objective encourages Step-
+mentation 𝑐𝑇 should reconstruct 𝑐 ★.                                                                                      PRM to assign higher reward to semantically correct steps and
+    In practice, this decomposition leverages large language models                                                       penalize structurally invalid or logically incoherent ones.
+(LLMs) to propose rationales and code edits, optionally assisted by                                                       3.3.2 Reward Shaping via Partial Rollout Consistency. Because RTL
+abstract syntax tree (AST) analysis to ensure syntactic and struc-                                                        code is only verifiable when complete, StepPRM must infer step
+tural consistency. This produces high-quality, interpretable demon-                                                       quality without explicit functional simulation. To address this, we
+strations (𝑥, 𝜏), which provide supervised training pairs for initial-                                                    introduce a consistency-based shaping term that leverages the struc-
+izing the generation policy 𝜋𝜃 and bootstrapping the Step-level                                                           tural alignment between partial implementations 𝑐𝑡 and the final
+Process Reward Model (StepPRM). Unlike token-level PRMs, Step-                                                            canonical code 𝑐 ★. Let 𝐴(𝑐𝑡 , 𝑐 ★) denote an alignment score com-
+PRM learns to assign semantic rewards to entire steps, improving                                                          puted via AST tree-edit similarity or structural matching. We define
+stability and credit assignment in downstream reinforcement learn-                                                        the shaped reward target for step 𝑒𝑡 as:
+ing. Table 1 illustrates the decomposition of a simple 2-bit counter
+design into a stepwise trajectory. Collectively, these trajectories                                                                   𝑦𝑡 = 𝛼 · 1[𝑒𝑡 from canonical] + (1 − 𝛼) · 𝐴(𝑐𝑡 , 𝑐 ★),
+form the initial training pool D0 , used to initialize both StepPRM                                                       where 𝛼 ∈ [0, 1] controls the balance between canonical supervi-
+𝑉𝜙 and the supervised policy 𝜋𝜃 . This bootstrap phase establishes                                                        sion and structure-aware shaping. Intuitively, the indicator 1[·]
+dense, step-level supervision that enables subsequent iterative ex-                                                       provides a strong discrete signal when a step matches the canoni-
+ploration and reward-guided policy refinement.                                                                            cal trace, while 𝐴(·, ·) supplies a continuous proxy for partial cor-
+                                                                                                                          rectness when the step is novel or partially aligned. StepPRM is
+3.3    Step-Level Process Reward Model (StepPRM)                                                                          additionally trained to regress to this shaped reward:
+Given the bootstrapped trajectory dataset D0 = {(𝑥, 𝜏)}, the goal                                                                                        h                  2i
+                                                                                                                                           Lshaping = E 𝑉𝜙 (𝑥, 𝑒 1:𝑡 ) − 𝑦𝑡     ,
+of the Step-Level Process Reward Model (StepPRM) is to learn a
+function 𝑉𝜙 : (𝑥, 𝑒 1:𝑡 ) ↦→ R, which assigns a scalar reward to each                                                     which aids calibration and provides denser gradients for general-
+intermediate step 𝑒𝑡 conditioned on the specification 𝑥 and the                                                           ization.
+partial reasoning trajectory 𝑒 1:𝑡 = ⟨𝑒 1, . . . , 𝑒𝑡 ⟩. Unlike token-level
+reward models, StepPRM operates at the semantic step granularity,                                                         3.3.3 Final Training Objective. The full StepPRM loss combines
+enabling stable credit assignment over long-horizon RTL synthesis                                                         preference learning and shaping:
+trajectories.                                                                                                                                         LStepPRM = LPRM + 𝜆sh Lshaping,
+3.3.1 Supervised Preference Learning from Canonical Trajectories.                                                         where 𝜆sh weights the shaping term. This composite objective en-
+Each stepwise trajectory 𝜏 = ⟨𝑒 1, . . . , 𝑒𝑇 ⟩ obtained from canonical                                                   sures that StepPRM captures both relative preference structure be-
+decomposition corresponds to a sequence of high-quality inter-                                                            tween reasoning steps and absolute semantic quality measured by
+mediate decisions. For StepPRM training, we treat each canonical                                                          partial structural consistency.
+DAC ’26, July 26–29, 2026, Long Beach, CA, USA                                                                                          Vijayaraghavan et al.
+
+
+   Step 𝑒𝑡    Rationale 𝑟𝑡                                  Code Edit 𝛿𝑡
+      1       Declare module interface and output registers module counter(clk, reset, out); input clk, reset; output reg
+                                                            [1:0] out;
+      2       Add always block triggered by clock and reset always @(posedge clk or posedge reset) begin ... end
+      3       Assign reset behavior to initialize counter   if (reset) out <= 2’b00;
+      4       Increment counter on clock edge               else out <= out + 1;
+      5       End module                                    endmodule
+                   Table 1: Stepwise decomposition of a 2-bit counter, pairing each rationale with its code edit.
+
+
+
+3.3.4 Reward Assignment During Rollouts. At inference or dur-                    3.4.4 Balancing Exploration and Structural Feasibility. To prevent
+ing MCTS-guided exploration, StepPRM assigns a reward: 𝑟𝑡 =                      exploration of syntactically invalid branches, MCTS performs fea-
+𝑉𝜙 (𝑥, 𝑒 1:𝑡 ) to each newly generated candidate step. These stepwise            sibility checks on partial code 𝑐𝑡 (e.g., unmatched always-blocks,
+rewards provide dense, semantically grounded feedback, enabling                  undeclared signals, combinational cycles). Branches that violate
+efficient exploration and mitigating long-horizon credit assignment              structural invariants are discarded and assigned a large negative
+issues that commonly arise in RTL synthesis tasks.                               StepPRM penalty via: 𝑉𝜙 (𝑥, 𝑒 1:𝑡 ) ← −𝛽, where 𝛽 is a large constant.
+                                                                                 This tightens the search space and improves sample efficiency.
+3.4       PRM-Guided MCTS
+                                                                                 3.4.5 Search Output and Trajectory Aggregation. After 𝑀 simu-
+To explore alternative reasoning paths beyond the canonical trajec-
+                                                                                 lations, the improved policy for each state is given by normal-
+tories, we employ a PRM-guided Monte Carlo Tree Search (MCTS).                                                                   𝜏
+                                                                                 ized visit counts: 𝜋ˆ (𝑎 | 𝑥, 𝑒 1:𝑡 ) = Í𝑁𝑡𝑁(𝑎)   𝜏 , where 𝜏 is a tempera-
+In contrast to standard RLHF pipelines that apply rewards only af-                                                        𝑏 𝑡 (𝑏 )
+
+ter full-sequence generation, MCTS enables structured, branching                 ture parameter. The top-ranked rollouts form an expanded dataset:
+exploration over partial RTL implementations. StepPRM provides                   Dmcts = {(𝑥, 𝜏)},
+                                                                                               ˆ where 𝜏ˆ is a high-reward trajectory under Step-
+dense, step-level evaluations that guide tree expansion, similar in              PRM. These trajectories include novel, semantically consistent rea-
+spirit to value-guided planning in AlphaZero-style search [19] but               soning paths that go beyond canonical demonstrations, reducing
+adapted to the semantics of RTL synthesis.                                       bootstrap bias and stabilizing subsequent policy refinement (RAFT).
+
+3.4.1 Search Tree Structure. For a given specification 𝑥, MCTS                   3.5    Retrieval-Augmented Fine-Tuning (RAFT)
+constructs a search tree where each node represents a partial rea-
+                                                                                 After StepPRM-guided MCTS expands the trajectory space, the
+soning prefix 𝑒 1:𝑡 and each edge corresponds to an operator-level or
+                                                                                 final component of StepPRM-RTL is Retrieval-Augmented Fine-
+statement-level RTL step     𝑒𝑡 +1 . Each node maintains: Node(𝑒 1:𝑡 ) =
+                                                                                Tuning (RAFT), which refines the generation policy 𝜋𝜃 using (i)
+ 𝑁𝑡 , 𝑄𝑡 , {𝑎}, {𝑃𝑡 (𝑎)} , where 𝑁𝑡 is the visit count, 𝑄𝑡 is the accu-
+                                                                                 retrieved repository-level context, and (ii) high-quality trajectories
+mulated step-value estimate, and 𝑃𝑡 (𝑎) is the policy prior supplied
+                                                                                 weighted by StepPRM-derived rewards. RAFT integrates retrieval-
+by the current generation model 𝜋𝜃 (𝑎 | 𝑥, 𝑒 1:𝑡 ).
+                                                                                 based grounding with reward-weighted policy optimization, en-
+3.4.2 StepPRM-Guided UCB Score. During tree traversal, MCTS                      abling the policy to internalize both semantic reasoning structure
+selects the next step by maximizing an Upper Confidence Bound                    and hardware-specific design patterns.
+(UCB) objective:
+                        "                                   #                    3.5.1 Retrieval Model for Repository-Level Context. Given a specifi-
+                                               √︁Í
+                                                   𝑏 𝑁𝑡 (𝑏)
+                                                                                 cation 𝑥, RAFT retrieves relevant RTL files, design patterns, module
+          𝑎★ = arg max 𝑄𝑡 (𝑎) + 𝑐 uct · 𝑃𝑡 (𝑎)                ,                  templates, or prior verified trajectories from a repository R. We en-
+                    𝑎                           1 + 𝑁𝑡 (𝑎)
+                                                                                 code each repository element 𝑑 ∈ R using a domain-tuned encoder
+where 𝑐 uct controls exploration. Unlike typical MCTS where 𝑄𝑡 (𝑎)               𝑔(·) and compute similarity with the query encoding 𝑞(𝑥):𝑠 (𝑑 |
+is backed up solely from terminal rewards, we initialize 𝑄𝑡 (𝑎) ←                𝑥) = sim(𝑞(𝑥), 𝑔(𝑑)) Top-𝑘 documents, C(𝑥) = {𝑑 1, . . . , 𝑑𝑘 }, are re-
+𝑉𝜙 (𝑥, 𝑒 1:𝑡 , 𝑎), directly using StepPRM. This provides dense, semantic         trieved & concatenated with the trajectory prefix for conditioning.
+feedback even for partial code, preventing uninformative plateaus
+common in long-horizon synthesis tasks.                                          3.5.2 Reward-Weighted Trajectories. For each high-value MCTS
+                                                                                 trajectory 𝜏ˆ = ⟨𝑒 1, . . . , 𝑒𝑇 ⟩, StepPRM provides stepwise rewards:
+3.4.3 Rollout Expansion and PRM Value Backup. When expand-                       𝑟𝑡 = 𝑉𝜙 (𝑥, 𝑒 1:𝑡 ). We compute a normalized trajectory-level weight:
+ing a leaf node, the partial trajectory is extended using the policy                                                 Í     
+model 𝜋𝜃 until a horizon depth 𝐻 or an early structural stopping                                              exp 𝛽 𝑇𝑡=1 𝑟𝑡
+criterion (e.g., balanced begin–end blocks) is met. StepPRM eval-                                     𝑤 (𝜏)
+                                                                                                         ˆ =Í             Í ′ ,
+uates each new step, and the leaf value is computed as: 𝑅leaf =                                              𝜏 ′ ∈ D exp 𝛽 𝑡 𝑟 𝑡
+ 1 Í𝑘
+𝑘    𝑖=1 𝑉𝜙 (𝑥, 𝑒 1:𝑡 +𝑖 ), i.e., the average step-level semantic value across   where 𝛽 controls reward sensitivity. This weighting mechanism
+the rollout. This value is backed up through the tree:                           resembles advantage-weighted regression in RL fine-tuning and
+                   𝑁𝑡 (𝑎) · 𝑄𝑡 (𝑎) + 𝑅leaf                                       preference-based policy optimization, but adapted to step-level
+       𝑄𝑡 (𝑎) ←                            ,     𝑁𝑡 (𝑎) ← 𝑁𝑡 (𝑎) + 1.
+                         𝑁𝑡 (𝑎) + 1                                              rewards and trajectory supervision.
+StepPRM-RTL: Stepwise Process-Reward Guided LLM Fine-Tuning for Enhanced RTL Synthesis                              DAC ’26, July 26–29, 2026, Long Beach, CA, USA
+
+
+                                                                              Pass@1            Reasoning Fidelity (%)
+                                           Model
+                                                                         Verilog VHDL           Verilog     VHDL
+                                                                  Prompt-based Models
+                                           Vanilla Prompting (GPT-4o)   0.543   0.285              -           -
+                                           CoDes (GPT-4o)               0.602   0.348              -           -
+                                                                Finetuning-based Models
+                                           RTLCoder (Mistral)             0.625          -        -            -
+                                           CodeV (CodeQwen)               0.532          -        -            -
+                                           VeriThoughts                   0.755          -       60.4          -
+                                                                 Finetuning-based Models
+                                           RAG-CodeBERT (GPT-4o)     0.688   0.487                 -           -
+                                           RAG-FT (GPT-4o)           0.719   0.531                 -           -
+                                                                Our Model Variants
+                                           StepPRM-RTL (Full)        0.857   0.786               82.5        80.2
+                                           No MCTS (Sampling-Only)   0.810   0.738               78.2        76.5
+                                           Supervised RAFT Only      0.796   0.721               75.3        73.0
+                                           No PRM                    0.781   0.709               73.1        70.8
+Table 2: Overall performance of StepPRM-RTL compared to baselines. StepPRM-RTL achieves the highest Pass@1 and reasoning
+fidelity on both Verilog and VHDL benchmarks, demonstrating superior functional correctness and stepwise reasoning quality.
+
+
+
+3.5.3 Policy Update. The policy is fine-tuned to maximize the like-               and GHDL+VUnit for VHDL, though StepPRM scores primarily
+lihood of high-value trajectories given the retrieved context:                    guide MCTS. The training pipeline first pretrains the policy and
+                            "      𝑇
+                                  ∑︁
+                                                                     #            StepPRM on canonical trajectories, expands the trajectory space
+   LRAFT = −E (𝑥,𝜏ˆ )∼Dmcts 𝑤 (𝜏)
+                               ˆ     log 𝜋𝜃 (𝑒𝑡 | 𝑥, C(𝑥), 𝑒 1:𝑡 −1 ) .           via StepPRM-guided MCTS, and refines the policy with reward-
+                                    𝑡 =1                                          weighted RAFT using retrieved context, iteratively improving both
+This objective encourages the model to reproduce high-reward deci-                policy and reward model.
+sion sequences while grounding them in repository-level retrieved
+signals. Compared to standard supervised fine-tuning, RAFT in-                     4         Experiments
+troduces two key improvements: (a) retrieval grounding, which                     We evaluate StepPRM-RTL on RTL synthesis using two bench-
+exposes the policy to reusable structural patterns and contextually               marks: Verilog-Eval [11] (156 spec-to-Verilog tasks with self-checking
+relevant design idioms drawn from existing repositories; and (b)                  testbenches from HDLBits) and VHDL-Eval [18] (202 translated
+reward weighting, which prioritizes trajectories that StepPRM and                 VHDL tasks with similar verification). We augment both with LLM-
+MCTS jointly deem semantically consistent and structurally valid.                 generated, stepwise rationales validated via intermediate checks,
+3.5.4 Iterative Integration with StepPRM and MCTS. RAFT closes                    enabling evaluation of correctness and reasoning. We compare
+the StepPRM-RTL loop. After each RAFT update, which is: 𝜋𝜃(𝑘+1) ←
+                                                                                  against finetuned baselines—VeriThoughts [23], Verigen [16],
+                                                                                  RTLCoder [12], CodeV [26] and the VHDL baseline CoDes [17].
+RAFT 𝜋𝜃(𝑘 ) , the improved policy becomes the proposal distribu-
+             
+                                                                                  We also evaluate strong RAG-enabled LLM baselines: GPT-4o [13]
+tion for the next iteration. This yields higher-quality search rollouts,          and Qwen3-8B (RAG, no PRM/MCTS) [2]. ll models are evalu-
+which in turn allow StepPRM to refine reward estimates from a                     ated on two primary metrics: Pass@1, computed using the official
+more diverse and semantically richer trajectory distribution.                     testbenches, and reasoning fidelity, measured by an LLM judge
+                                                                                  comparing generated reasoning trajectories against canonical rea-
+3.6    Implementation Details                                                     soning steps in each benchmark. Our experiments address two
+We implement StepPRM-RTL in PyTorch [6], fine-tuning Qwen3-                       research questions: RQ1: How does StepPRM-RTL compare to
+8B-Instruct [21] on stepwise trajectories using 2–4 NVIDIA A100                   state-of-the-art baselines on Verilog/VHDL synthesis? RQ2: What
+GPUs. StepPRM takes as input the concatenation of the spec, par-                  is the contribution of each pipeline component?
+tial code state, and current step (rationale + edit), encoded via a
+transformer with a scalar regression head. Retrieval uses Qwen3-                   5 Results
+Embedding-4B [25] trained via contrastive learning on HDL repos-
+itories, with top-𝑘 matches prepended during RAFT fine-tuning.                     5.1 RQ1: Overall Results
+Structured exploration is performed via MCTS-guided by StepPRM,                    StepPRM-RTL achieves the highest Pass@1 and reasoning fidelity
+using 50 simulations per specification, an exploration constant                    on both Verilog and VHDL benchmarks, as shown in Table 2. Pass@1
+𝑐 uct = 1.5, and a rollout horizon of 10 steps. StepPRM rewards are                measures the probability that the first generated implementation
+combined with a structural alignment term (𝜆sh = 0.5) for reward                   passes the functional testbench, while reasoning fidelity quanti-
+shaping. Outcome verification employs Icarus Verilog for Verilog                   fies how closely the model’s intermediate rationales align with
+DAC ’26, July 26–29, 2026, Long Beach, CA, USA                                                                                                                                        Vijayaraghavan et al.
+
+
+ground-truth stepwise reasoning in the benchmark. StepPRM-RTL           Pass@1 results on Verilog and VHDL benchmarks for both hyper-
+consistently outperforms prompt-based and finetuning-based base-        parameters. MCTS Simulation Count: Increasing 𝑁 sim improves
+lines, with 0.857 and 0.786 Pass@1 on Verilog and VHDL, respec-         Pass@1, rising from 0.78 to 0.857 for Verilog and 0.72 to 0.786 for
+tively, and reasoning fidelity exceeding 80%. Compared to RAG-FT,       VHDL as simulations increase from 5 to 25. Notably, 𝑁 sim = 15
+StepPRM-RTL leverages dense StepPRM rewards and MCTS ex-                achieves nearly the same performance as 20–25 simulations, offer-
+ploration to improve intermediate reasoning and final correctness.      ing a favorable tradeoff between accuracy and computational cost.
+Prompt-based models (Vanilla, CoDes) lag due to no trajectory           Gains plateau beyond 15 simulations, suggesting that StepPRM
+supervision, while finetuned models show moderate gains, under-         effectively prioritizes high-value steps. Reward Shaping Weight:
+scoring the value of reward-guided trajectory learning.                 Pass@1 peaks at 𝜆sh = 0.3, striking a balance between canonical step
+                                                                        preference and structural alignment. Lower values underweight
+5.2     RQ2: Ablation Studies                                           structural guidance, while higher values (𝜆sh ≥ 0.5) overempha-
+                                                                        size alignment, occasionally penalizing creative yet correct steps.
+To quantify the contribution of each StepPRM-RTL component, we
+                                                                        The trend is consistent across Verilog and VHDL benchmarks, con-
+conduct ablation experiments on MCTS, the StepPRM, and reward-
+                                                                        firming robustness across architectures. Overall, StepPRM-RTL
+based RAFT. Results are reported in Table 2.
+                                                                        performance is stable for moderate MCTS simulations and shap-
+Impact of MCTS Search We disable PRM-guided MCTS and re-
+                                                                        ing weights, providing a practical tradeoff between exploration,
+place it with sampling-only rollouts, generating 𝐾 = 20 candidate
+                                                                        step-level guidance, and computational cost.
+trajectories per specification. These trajectories are fed into RAFT
+fine-tuning, retaining StepPRM-based reward weighting. Without
+structured MCTS, Pass@1 decreases from 0.857 to 0.810 on Verilog                                      Pass@1 vs. MCTS Simulations                                       Pass@1 vs. Reward Shaping Weight
+                                                                                 0.86       Verilog                                                        0.86                                            Verilog
+and 0.786 to 0.738 on VHDL (≈4.7–5.0 pp drop), while reasoning                              VHDL                                                                                                           VHDL
+                                                                                 0.84
+fidelity drops by 4–4.5 pp. This confirms that MCTS is critical for                                                                                        0.84
+                                                                                 0.82
+selecting high-quality intermediate steps, reducing invalid rollouts,                                                                                      0.82
+                                                                                 0.80
+and effectively exploring diverse reasoning paths that naive sam-
+                                                                        Pass@1
+
+
+
+
+                                                                                                                                                  Pass@1
+                                                                                 0.78                                                                      0.80
+pling cannot cover.
+                                                                                 0.76                                                                      0.78
+Outcome vs. Process Rewards To isolate the effect of the Step-
+                                                                                 0.74
+PRM, we remove step-level reward supervision and rely solely on                                                                                            0.76
+                                                                                 0.72
+outcome-based verification (i.e., functional correctness checked via                    5             10               15               20   25                   0.1         0.3                 0.5         0.7
+                                                                                                           Number of Simulations (Nsim)                                      Reward Shaping Weight ( sh)
+Icarus Verilog for Verilog, GHDL/VUnit for VHDL). The same MCTS
+and RAFT pipeline is retained. Removing PRM leads to Pass@1 drop-
+ping from 0.857 to 0.781 (≈7.6 pp) on Verilog and 0.786 to 0.709 on     Figure 2: Hyperparameter sensitivity for StepPRM-RTL. Left:
+VHDL, with reasoning fidelity falling from 82.5% to 73.1% and 80.2%     Pass@1 vs. MCTS simulations (𝑁 sim ). Right: Pass@1 vs. shap-
+to 70.8%, respectively. These results indicate that outcome-only        ing weight (𝜆sh ). Best performance at 𝑁 sim = 15 and 𝜆sh = 0.3.
+rewards, even with simulator/formal verification, provide sparse
+feedback insufficient for guiding intermediate step-level reasoning.
+StepPRM supplies dense, interpretable rewards, improving both
+long-horizon reasoning and trajectory quality.                          6               Conclusion
+Influence of Reward-Based RAFT (Supervised-Only RAFT)
+                                                                        We introduced StepPRM-RTL, an RL-guided framework for RTL
+We also evaluate RAFT fine-tuning without reward weighting, i.e.,
+                                                                        synthesis that integrates stepwise trajectory decomposition, a Step-
+treating all high-value trajectories equally regardless of StepPRM
+                                                                        Level Process Reward Model (StepPRM), PRM-guided MCTS, and
+scores. In this configuration, Pass@1 drops from 0.857 to 0.796 on
+                                                                        retrieval-augmented fine-tuning (RAFT). By modeling RTL gener-
+Verilog and 0.786 to 0.721 on VHDL (≈6 pp), while reasoning fidelity
+                                                                        ation as a sequence of semantically meaningful steps with dense,
+decreases by 7–8 pp. This demonstrates that reward-guided RAFT
+                                                                        interpretable rewards, StepPRM-RTL effectively addresses long-
+is necessary to prioritize semantically high-quality steps and not
+                                                                        horizon credit assignment and ensures both intermediate reasoning
+just reproduce trajectory sequences. Thus, these ablation studies
+                                                                        fidelity and final functional correctness. Experiments on Verilog-
+demonstrate that each StepPRM-RTL component is crucial: MCTS
+                                                                        Eval and VHDL-Eval benchmarks show that StepPRM-RTL out-
+enables structured exploration and reduces invalid rollouts, PRM
+                                                                        performs prompt-based, fine-tuned, and retrieval-augmented LLM
+provides dense step-level rewards for intermediate reasoning, and
+                                                                        baselines, achieving state-of-the-art Pass@1 and reasoning fidelity.
+reward-weighted RAFT consolidates high-quality trajectories into
+                                                                        Ablation studies highlight the critical role of structured MCTS
+the policy. Removing any component degrades both functional
+                                                                        exploration, step-level rewards, and reward-weighted RAFT in im-
+correctness and reasoning fidelity, validating the design decisions
+                                                                        proving trajectory quality and reasoning. Future directions include
+of our framework.
+                                                                        extending the framework to multi-file hierarchical designs, inte-
+                                                                        grating formal verification more tightly into the reward model,
+5.3     Hyperparameter Sensitivity Analysis                             and exploring cross-architecture transfer of reasoning trajectories.
+We analyze the impact of two critical hyperparameters on StepPRM-       Overall, StepPRM-RTL bridges interpretable stepwise reasoning
+RTL performance: the number of MCTS simulations per specifica-          with improved RTL synthesis, providing a promising foundation
+tion (𝑁 sim ) and the reward shaping weight (𝜆sh ). Figure 2 shows      for AI-assisted hardware design.
+StepPRM-RTL: Stepwise Process-Reward Guided LLM Fine-Tuning for Enhanced RTL Synthesis                                      DAC ’26, July 26–29, 2026, Long Beach, CA, USA
+
+
+References                                                                               [23] Patrick Yubeaton, Andre Nakkab, Weihua Xiao, Luca Collini, Ramesh Karri,
+ [1] Mohammad Akyash, Kimia Azar, and Hadi Kamali. 2025. Rtl++: Graph-enhanced                Chinmay Hegde, and Siddharth Garg. 2025. Verithoughts: Enabling automated
+     llm for rtl code generation. arXiv preprint arXiv:2505.13479 (2025).                     verilog code generation using reasoning and formal verification. arXiv preprint
+ [2] Jinze Bai, Shuai Bai, Yunfei Chu, Zeyu Cui, Kai Dang, Xiaodong Deng, Yang Fan,           arXiv:2505.20302 (2025).
+     Wenbin Ge, Yu Han, Fei Huang, et al. 2023. Qwen technical report. arXiv preprint    [24] Tianjun Zhang, Shishir G Patil, Naman Jain, Sheng Shen, Matei Zaharia, Ion
+     arXiv:2309.16609 (2023).                                                                 Stoica, and Joseph E Gonzalez. 2024. RAFT: Adapting Language Model to Domain
+ [3] Jason Blocklove, Siddharth Garg, Ramesh Karri, and Hammond Pearce. 2023.                 Specific RAG. CoRR (2024).
+     Chip-Chat: Challenges and Opportunities in Conversational Hardware Design.          [25] Yanzhao Zhang, Mingxin Li, Dingkun Long, Xin Zhang, Huan Lin, Baosong Yang,
+     In 2023 ACM/IEEE 5th Workshop on Machine Learning for CAD (MLCAD). IEEE,                 Pengjun Xie, An Yang, Dayiheng Liu, Junyang Lin, et al. 2025. Qwen3 Embedding:
+     1–6.                                                                                     Advancing Text Embedding and Reranking Through Foundation Models. arXiv
+ [4] Paul F Christiano, Jan Leike, Tom Brown, Miljan Martic, Shane Legg, and Dario            preprint arXiv:2506.05176 (2025).
+     Amodei. 2017. Deep reinforcement learning from human preferences. Advances          [26] Yang Zhao, Di Huang, Chongxiao Li, Pengwei Jin, Ziyuan Nan, Tianyun Ma, Lei
+     in neural information processing systems 30 (2017).                                      Qi, Yansong Pan, Zhenxing Zhang, Rui Zhang, Xishan Zhang, Zidong Du, Qi
+ [5] Yonggan Fu, Yongan Zhang, Zhongzhi Yu, Sixu Li, Zhifan Ye, Chaojian Li, Cheng            Guo, Xing Hu, and Yunji Chen. 2024. CodeV: Empowering LLMs for Verilog
+     Wan, and Yingyan Celine Lin. 2023. GPT4AIGChip: Towards Next-Generation AI               Generation through Multi-Level Summarization. arXiv:2407.10424 [cs.PL]
+     Accelerator Design Automation via Large Language Models. In 2023 IEEE/ACM
+     International Conference on Computer-Aided Design (ICCAD). IEEE.
+ [6] Sagar Imambi, Kolla Bhanu Prakash, and GR Kanagachidambaresan. 2021. Py-
+     Torch. In Programming with TensorFlow: solution for edge computing applications.
+     Springer, 87–104.
+ [7] Marco Kemmerling, Daniel Lütticke, and Robert H Schmitt. 2024. Beyond games:
+     a systematic review of neural Monte Carlo tree search applications. Applied
+     Intelligence 54, 1 (2024), 1020–1046.
+ [8] Yao Lai, Jinxin Liu, Zhentao Tang, Bin Wang, Jianye Hao, and Ping Luo. 2023.
+     ChiPFormer: transferable chip placement via offline decision transformer. In
+     Proceedings of the 40th International Conference on Machine Learning (ICML),
+     Vol. 202. PMLR, 18346–18364.
+ [9] Qingyao Li, Xinyi Dai, Xiangyang Li, Weinan Zhang, Yasheng Wang, Ruiming
+     Tang, and Yong Yu. 2025. CodePRM: Execution Feedback-enhanced Process Re-
+     ward Model for Code Generation. In Findings of the Association for Computational
+     Linguistics: ACL 2025.
+[10] Mingjie Liu, Teodor-Dumitru Ene, Robert Kirby, Chris Cheng, Nathaniel Pinckney,
+     Rongjian Liang, Jonah Alben, Himyanshu Anand, Sanmitra Banerjee, Ismet
+     Bayraktaroglu, et al. 2023. Chipnemo: Domain-adapted llms for chip design.
+     arXiv preprint arXiv:2311.00176 (2023).
+[11] Mingjie Liu, Nathaniel Pinckney, Brucek Khailany, and Haoxing Ren. 2023. Ver-
+     ilogEval: Evaluating Large Language Models for Verilog Code Generation. In 2023
+     IEEE/ACM International Conference on Computer-Aided Design (ICCAD). IEEE.
+[12] Shang Liu, Wenji Fang, Yao Lu, Jing Wang, Qijun Zhang, Hongce Zhang, and
+     Zhiyao Xie. 2024. RTLCoder: Fully open-source and efficient LLM-assisted RTL
+     code generation technique. IEEE Transactions on Computer-Aided Design of
+     Integrated Circuits and Systems (2024).
+[13] OpenAI. 2024. ChatGPT. https://chatgpt.com/.
+[14] Long Ouyang, Jeffrey Wu, Xu Jiang, Diogo Almeida, Carroll Wainwright, Pamela
+     Mishkin, Chong Zhang, Sandhini Agarwal, Katarina Slama, Alex Ray, et al. 2022.
+     Training language models to follow instructions with human feedback. Advances
+     in neural information processing systems 35 (2022), 27730–27744.
+[15] Maciej Świechowski, Konrad Godlewski, Bartosz Sawicki, and Jacek Mańdziuk.
+     2023. Monte Carlo tree search: A review of recent modifications and applications.
+     Artificial Intelligence Review 56, 3 (2023), 2497–2562.
+[16] Shailja Thakur, Baleegh Ahmad, Hammond Pearce, Benjamin Tan, Brendan Dolan-
+     Gavitt, Ramesh Karri, and Siddharth Garg. 2024. VeriGen: A Large Language
+     Model for Verilog Code Generation. ACM Transactions on Design Automation of
+     Electronic Systems (TODAES) 29, 3 (2024), 1–31.
+[17] Prashanth Vijayaraghavan, Apoorva Nitsure, Charles Mackin, Luyao Shi, Stefano
+     Ambrogio, Arvind Haran, Viresh Paruthi, Ali Elzein, Dan Coops, David Beymer,
+     et al. 2024. Chain-of-Descriptions: Improving Code LLMs for VHDL Code Gen-
+     eration and Summarization. In Proceedings of the 2024 ACM/IEEE International
+     Symposium on Machine Learning for CAD. 1–10.
+[18] Prashanth Vijayaraghavan, Luyao Shi, Stefano Ambrogio, Charles Mackin,
+     Apoorva Nitsure, David Beymer, and Ehsan Degan. 2024. VHDL-Eval: A Frame-
+     work for Evaluating Large Language Models in VHDL Code Generation. arXiv
+     preprint arXiv:2406.04379 (2024).
+[19] Ziyu Wan, Xidong Feng, Muning Wen, Stephen Marcus Mcaleer, Ying Wen,
+     Weinan Zhang, and Jun Wang. 2024. AlphaZero-Like Tree-Search can Guide
+     Large Language Model Decoding and Training. In International Conference on
+     Machine Learning. PMLR, 49890–49920.
+[20] Anjiang Wei, Huanmi Tan, Tarun Suresh, Daniel Mendoza, Thiago S.F.X. Teixeira,
+     Ke Wang, Caroline Trippel, and Alex Aiken. 2025. VeriCoder: Enhancing LLM-
+     Based RTL Code Generation Through Functional Correctness Validation. In arXiv
+     preprint arXiv:2504.15659.
+[21] An Yang, Anfeng Li, Baosong Yang, Beichen Zhang, Binyuan Hui, Bo Zheng,
+     Bowen Yu, Chang Gao, Chengen Huang, Chenxu Lv, et al. 2025. Qwen3 technical
+     report. arXiv preprint arXiv:2505.09388 (2025).
+[22] Yufan Ye, Ting Zhang, Wenbin Jiang, and Hua Huang. 2025. Process-Supervised
+     Reinforcement Learning for Code Generation. In EMNLP.
+

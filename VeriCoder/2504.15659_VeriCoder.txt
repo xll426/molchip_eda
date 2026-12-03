@@ -1,0 +1,774 @@
+                                                                                                                                                                                     1
+
+
+
+
+                                            VeriCoder: Enhancing LLM-Based RTL Code Generation through
+                                                                             Functional Correctness Validation
+                                                                    Anjiang Wei , Huanmi Tan ,Tarun Suresh , Daniel Mendoza ,
+                                                               Thiago S. F. X. Teixeira , Ke Wang ,Caroline Trippel , and Alex Aiken
+
+
+
+                                            Abstract—Recent advances in Large Language Models (LLMs)                involved in complex design tasks, making it a timely and
+                                         have sparked growing interest in applying them to Electronic               impactful area of research.
+                                         Design Automation (EDA) tasks, particularly Register Transfer                 Developing open-source, lightweight models for RTL code
+                                         Level (RTL) code generation. While several RTL datasets have
+                                         been introduced, most focus on syntactic validity rather than              generation is essential for advancing both research and deploy-
+arXiv:2504.15659v2 [cs.AR] 24 Aug 2025
+
+
+
+
+                                         functional validation with tests, leading to training examples that        ment. Proprietary models such as GPT-4o and Claude 3.7 re-
+                                         compile but may not implement the intended behavior. We present            strict customization and lack transparency, making them unsuit-
+                                         V ERI C ODER, a model for RTL code generation fine-tuned on                able for in-depth analysis and academic exploration. They also
+                                         a dataset validated for functional correctness. This fine-tuning           raise privacy and security concerns, especially when handling
+                                         dataset is constructed using a novel methodology that combines
+                                         unit test generation with feedback-directed refinement. Given              RTL designs that may contain sensitive intellectual property. In
+                                         a natural language specification and an initial RTL design, we             contrast, lightweight models that can run locally offer a secure,
+                                         prompt a teacher model (GPT-4o-mini) to generate unit tests                privacy-preserving alternative—enabling hardware engineers
+                                         and iteratively revise the RTL design based on its simulation              to integrate AI directly into their design workflows. However,
+                                         results using the generated tests. If necessary, the teacher model         existing open-source models still underperform on RTL tasks,
+                                         also updates the tests to ensure they comply with the natural
+                                         language specification. As a result of this process, every example         largely due to the absence of high-quality, functionally validated
+                                         in our dataset is functionally validated, consisting of a natural          RTL datasets in their training corpora [21], [22]. While training
+                                         language description, an RTL implementation, and passing tests.            algorithms are readily available, progress is bottlenecked by
+                                         Fine-tuned on this dataset of 125,777 examples, V ERI C ODER               the lack of open datasets with functional correctness validation.
+                                         achieves state-of-the-art metrics in functional correctness on                A key challenge in building such datasets lies in constructing
+                                         VerilogEval and RTLLM, with relative gains of up to 71.7%
+                                         and 27.4%, respectively. An ablation study further shows that              large-scale, high-quality training data that pairs natural language
+                                         models trained on our functionally validated dataset outperform            specifications with RTL implementations. Despite efforts to
+                                         those trained on functionally non-validated datasets, underscoring         mine RTL code from open-source repositories [23]–[26], much
+                                         the importance of high-quality datasets in RTL code gener-                 of the collected data lacks validation and may not align with
+                                         ation. Our code, data, and models are publicly available at                its intended functionality. To address this, recent work has
+                                         https://github.com/Anjiang-Wei/VeriCoder
+                                                                                                                    turned to LLMs-either prompting them to synthesize RTL
+                                            Index Terms—RTL, Code Generation, Large Language Model. designs from keyword-based specifications [6], [7] or leveraging
+                                                                                                                    them to rewrite existing RTL code and generate matching
+                                                                                                                    specifications [8], [24], [26]. In both cases, syntax checkers are
+                                                                    I. I NTRODUCTION                                often employed to filter uncompilable code or provide feedback
+                                                                                                                    for iterative refinement, but these techniques still fall short of
+                                            Large Language Models (LLMs) have demonstrated re-
+                                                                                                                    validating functional correctness.
+                                         markable performance across natural language processing
+                                                                                                                       As far as we know, all these prior work [6]–[8], [24],
+                                         tasks, spurring growing interest in applying their capabilities
+                                                                                                                    [26] have focused solely on ensuring syntactic correctness,
+                                         to a broad range of Electronic Design Automation (EDA)
+                                                                                                                    overlooking functional correctness. As a result, many dataset
+                                         problems [1]–[4]. Recent efforts explore LLMs for code gener-
+                                                                                                                    examples compile successfully but may not implement the
+                                         ation [5]–[12], architecture design [13]–[15], verification [16],
+                                                                                                                    behavior described in their natural language specifications.
+                                         [17], tool assistance [18], [19], and debugging [1], [20]. In
+                                                                                                                    The distinction between syntactic correctness and functional
+                                         this work, we focus on generating Register Transfer Level
+                                                                                                                    correctness has important implications for model evaluation
+                                         (RTL) code from natural language specifications. Automating
+                                                                                                                    and real-world deployment. While functionally correct code
+                                         RTL code generation has the potential to significantly boost
+                                                                                                                    inherently satisfies syntax constraints, syntactic correctness
+                                         hardware design productivity and reduce the manual effort
+                                                                                                                    alone does not guarantee correct functionality. This gap is
+                                            Anjiang Wei, Daniel Mendoza, Caroline Trippel, and Alex Aiken           evident in the results reported by the RTLLM benchmark [10],
+                                         are affiliated with Stanford University (e-mail: anjiang@cs.stanford.edu; where GPT-4o attains a high syntax accuracy of 100.0%,
+                                         dmendo@stanford.edu; trippel@stanford.edu; aiken@cs.stanford.edu).         yet achieve only 69.0% in terms of functional correctness.
+                                            Huanmi Tan is affiliated with Carnegie Mellon University (e-mail:
+                                         huanmi.tan@gmail.com).                                                     Ultimately, in real-world settings, it is functional correctness
+                                            Tarun Suresh is affiliated with University of Illinois Urbana-Champaign rather than syntactic validity that truly matters.
+                                         (e-mail: tsuresh3@illinois.edu).                                              In this work, we introduce VeriCoder, a model for RTL
+                                            Thiago S. F. X. Teixeira is with Intel Corporation (e-mail: thi-
+                                         ago.teixeira@intel.com).                                                   code   generation fine-tuned on a high-quality dataset consisting
+                                            Ke Wang is with Nanjing University (e-mail: kwg@nju.edu.cn).            of 125,777 examples that has been validated for functional
+                                                                                                                                                  2
+
+
+
+                                                                                                                             Syntax       Unit
+ Prior Work            Strategy                        Description
+                                                                                                                             Checker      Tests
+
+                       Keyword-based Generation,       Prompt LLM with keywords and existing code, followed by
+ RTLCoder [7]
+                       Mutation                        iterative mutation to get instruction-code pairs.
+                                                                                                                               ✓           ✗
+                       Code-to-Code, Syntax            Applies LLM-driven code-to-code pipeline on existing RTL
+ OriGen [8]
+                       Error Correction                code and filters them by compiler error feedback.
+                                                                                                                               ✓           ✗
+                       Web Scraping & Cleaning,        Large-scale web-collected Verilog, cleaned and filtered to
+ BetterV [24]
+                       Alignment with C                enforce coding standards; aligns C with Verilog.
+                                                                                                                               ✓           ✗
+                       Manually Collect Textbook       Mines real-world RTL from GitHub and textbooks, manually
+ VeriGen [26]
+                       and Open-Source Code            cleans and organizes them into a structured dataset.
+                                                                                                                               ✓           ✗
+                                                       Converts Verilog ASTs into natural-language prompts and
+ ChipGPT [27]          AST-based Synthesis
+                                                       injects semantic error variants via EDA-tool feedback.
+                                                                                                                               ✓           ✗
+ VeriCoder             Feedback-Directed               Iteratively generate unit tests with a teacher LLM, check
+ (Our Work)            Refinement, Simulation,         implementations via compiler and simulator, and refining                ✓           ✓
+                       Unit Test Generation            designs and tests until each design passes.
+
+                           TABLE I: Comparison of Verilog fine-tuning dataset construction approaches.
+
+
+correctness1 . To construct this dataset, we develop a novel                          triples of natural language specifications, RTL designs,
+pipeline that combines unit test generation with feedback-                            and passing tests.
+directed refinement guided by a teacher LLM (GPT-4o-mini).                        • We conduct an ablation study showing that functional
+Given a natural language specification and an initial RTL                             validation during dataset construction improves model
+implementation, the teacher model first generates a unit test.                        performance, underscoring the importance of using high-
+If the RTL code fails the simulation, the model iteratively                           quality functionally validated datasets for RTL code
+revises the design based on the observed error messages.                              generation.
+When needed, the unit test is also updated to better reflect
+the intended functionality described by the specification. This                               II. BACKGROUND AND R ELATED W ORK
+process continues until the design passes simulation or a retry
+limit is reached. The resulting fine-tuning dataset consists of A. Language Modeling and Fine-Tuning
+125,777 validated triples: a natural language specification, a                   Large Language Models (LLMs) are deep neural networks
+correct RTL design, and a self-checking unit test.                            trained to perform language modeling, a task where the model
+   We fine-tune VeriCoder from Qwen2.5-14B-Instruct using learns to predict the next token in a sequence. Formally, given a
+our curated dataset and evaluate it on two established RTL sequence of tokens x = (x1 , x2 , . . . , xT ), the training objective
+code generation benchmarks: VerilogEval [9] and RTLLM [10]. is to maximize the log-likelihood:
+VeriCoder achieves new state-of-the-art performance, achieving
+                                                                                                              T
+up to 71.7% and 27.4% relative gains in the pass@k metric                                                    X
+                                                                                                     LLM =       log P (xt | x<t ; θ),          (1)
+over the previous best fine-tuned model OriGen [8].
+                                                                                                             t=1
+   We conduct an ablation study demonstrating that models
+trained on our functionally validated dataset outperform those                   where θ denotes the model parameters and x<t =
+trained on non-validated data, under the same base model and                  (x 1 , . . . , xt−1 ) represents the context tokens. This autoregres-
+training setup. These results highlight the importance of high-               sive    objective enables the model to generate coherent text and
+quality, functionally validated datasets for RTL code generation.             capture       long-range dependencies across various domains.
+   Our contributions are as follows:                                             The training of LLMs is typically organized into two stages:
+   • We introduce VeriCoder, an RTL code generation model                         • Pre-training: The model is trained on massive, diverse
+      fine-tuned on a dataset validated for functional correctness.                   corpora (e.g., web data, books, source code) to acquire
+      On the VerilogEval and RTLLM benchmarks, VeriCoder                              broad knowledge and language understanding. This stage
+      achieves state-of-the-art performance among open-source                         is expensive and performed once per model.
+      fine-tuned models, yielding relative pass@k gains of up                     • Post-training: The pre-trained model is adapted to specific
+      to 71.7% and 27.4% over the prior best.                                         tasks using smaller, curated datasets. This stage includes
+   • We develop a dataset augmentation pipeline that combines                         supervised fine-tuning (SFT), where the model is trained
+      unit test generation with feedback-directed refinement                          on task-specific input-output pairs.
+      guided by a teacher LLM. This yields, to the best of                       Since post-training large models from scratch is resource-
+      our knowledge, the largest fine-tuning dataset to date intensive, researchers have developed parameter-efficient fine-
+      with functional validation, consisting of 125,777 validated tuning methods. One widely used approach is Low-Rank
+  1While functional correctness is not fully guaranteed, we manually reviewed
+                                                                              Adaptation (LoRA) [28]. Instead of updating the full weight
+                                                                                                      d×k
+100 randomly sampled examples and found that 92% of the generated RTL matrices W ∈ R                       in each linear layer, LoRA freezes the
+code correctly matches the corresponding natural language descriptions.       original weights and introduces a trainable low-rank update:
+                                                                                                                                                             3
+
+
+
+                                                           module div (...);       `timescale 1ns / 1ns
+                                                             ...                   module tb;
+                                                             always @...             ...
+                                                             begin                   if (clk !== 0)
+                                                               cnt <= cnt + 1;         $fatal("...");
+                                                             end                       ...
+                                                             ...                       $finish;
+                                                           endmodule               endmodule
+                             Task Spec
+                                                                                                                  Compiler &
+                             ...
+                                                                   Generated design and test                       Simulator
+                             RTL Design
+                             ...
+                             Your Task                     Task Spec
+                                                           ...
+                             Generate a test
+                                                           RTL Design
+Original dataset D                              LLM        ...                                                                          Validated dataset D’
+                                                           Test
+  {spec, design}         Test Generation                   ...
+                                                                                          Simulation failed:                             {spec, design, test}
+                                                                                          FATAL: ./test.sv:128:
+                             Prompt                        Error Message
+                                                                                          expected 10, got 0
+                                                           ...
+                                                           Your Task
+                                                           Debug
+
+                                                         Refinement Prompt                   Error Message
+
+                                               Fig. 1: LLM-guided dataset augmentation overview.
+
+  Natural Language Specification                            1   module and3 (                                        1   module and3 (
+                                                            2       input wire          a,                           2       input wire     a,
+  Create a Verilog module and3 with three one-bit           3       input wire          b,                           3       input wire     b,
+  inputs a, b, c, and a one-bit output y. The output        4       input wire          c,                           4       input wire     c,
+  should perform a bitwise AND across all three             5       output reg          y                            5       output reg     y
+  inputs using a procedural block. The truth table:         6   );                                                   6   );
+                                                            7                                                        7
+                                                            8   always @ * begin                                     8
+                     a   b       c       y
+                                                            9       y <= a ;                                         9   always @ * begin
+                     0   x       x       0                 10       y <= y & c ;                                    10       // combinational AND
+                     x   0       x       0                 11       y <= y & b ;                                    11       y = a & b & c;
+                     x   x       0       0                 12   end                                                 12   end
+                     1   1       1       1                 13                                                       13
+                                                           14   endmodule                                           14   endmodule
+
+
+(a) Natural language specification taken from the           (b) Buggy design taken from the                        (c) Correct design fixed by the teacher
+               Origen [8] dataset.                        Origen [8] dataset. It times out on the                  model that passes the generated test in
+                                                            generated test shown in Figure 3.                                     Figure 3.
+Fig. 2: Natural language specification (left) and the corresponding buggy and corrected Verilog designs (middle and right).
+The specification and buggy design are from the original dataset [8], which lacks tests, while the test (Figure 3) and corrected
+design are generated by a teacher model (GPT-4o-mini) and included in our validated dataset.
+
+
+                                                                                 and syntactic validity. CraftRTL [29] augments fine-tuning
+                     W ′ = W + ∆W = W + AB,                            (2)       data with non-textual code representations, injecting synthetic
+                                                                                 errors derived from intermediate model checkpoints into open-
+   where A ∈ Rd×r and B ∈ Rr×k , and r ≪ min(d, k).                              source Verilog code. Other works [8], [30], [31] adopt similar
+Only A and B are updated during training, while W remains                        methodologies for sourcing and preprocessing RTL code.
+unchanged. This technique reduces both memory and compute
+                                                                    Another line of work leverages a commercial LLM for
+overhead during adaptation, making it feasible to specialize
+                                                                 synthetic data generation. RTLCoder [6] prompts GPT-3.5
+large LLMs to domain-specific applications, such as RTL
+                                                                 with domain keywords to generate both task descriptions
+generation, with limited computational resources.
+                                                                 and corresponding RTL, discarding any outputs that fail to
+                                                                 compile. OriGen [8] further employs Claude 3.5 in a two-stage
+B. Related Work on RTL Code Generation                           code-to-code pipeline: first turning mined RTL code into natural
+                                                                 language specifications, then regenerating code from these
+   Progress on open-source RTL code generation is limited by
+                                                                 specifications under compiler guidance, combining the strengths
+the absence of large-scale, high-quality datasets. To mitigate
+                                                                 of real-world examples and synthetic generation. ChipGPT [27]
+this, recent efforts have focused on automated data mining
+                                                                 transforms Verilog ASTs into natural language specifications.
+and augmentation techniques to enrich existing corpora of
+RTL examples. Table I presents the comparison of different          While most of the existing work listed in Table I ensures
+strategies for constructing fine-tuning datasets.                syntax  validity, none of them has any evidence of functional cor-
+   Mining open-source RTL designs is a common strategy for       rectness. Without comprehensive unit tests or simulation-based
+dataset construction. VeriGen [26] compiles Verilog modules      feedback    during dataset construction, models fine-tuned on
+from GitHub and textbooks into a structured corpus using         these corpora   may produce code that compiles but still fails to
+automated syntax checks. BetterV [24] collects Verilog modules   meet  the  intended  natural language specification.
+from the internet and then filters designs based on coding style    A recent work, OpenLLM-RTL [32], explores the idea of
+                                                                                                                                        4
+
+
+
+
+   1   ` timescale 1 ns /1 ps                                          Verilog designs that pass syntax checks but are not validated
+   2   module tb_and3 ;                                                against unit tests to ensure functional correctness. To address
+   3      reg a = 0 , b = 0 , c = 0;
+   4      wire y ;
+                                                                       this limitation, we introduce an automated dataset augmentation
+   5                                                                   pipeline that leverages a teacher language model, e.g., GPT-4o-
+   6     // Instantiate the DUT ( Design Under Test )                  mini, to validate each example through iterative refinement. As
+   7     and3 uut (. a ( a ) , . b ( b ) , . c ( c ) , . y ( y ) ) ;
+   8
+                                                                       illustrated in Figure 1, given a natural language specification
+   9     initial begin                                                 and an initial RTL design, the teacher model first generates
+  10       // Wait for signals to settle                               a unit test. If the RTL design fails the simulation, the model
+  11       #1;
+  12
+                                                                       iteratively revises the design based on the error message. When
+  13        // Set all inputs to 1; expected y = 1                     needed, it also updates the unit test to better align with the
+  14        {a , b , c } = 3 ’ b111 ;                                  natural language specification. Although our experiments focus
+  15        #1;
+  16
+                                                                       on augmenting the Origen dataset due to its size and quality,
+  17        // Check output , report error if incorrect                the proposed methodology is broadly applicable to any dataset
+  18        if ( y !== 1 ’ b1 )                                        lacking test validation.
+  19          $fatal (1 , " FAIL : y =% b ( expected 1) " , y ) ;         The pipeline begins with the original dataset D =
+  20
+  21       $display ( " PASS " ) ;                                     {(specification, design)}, where each RTL design is intended
+  22       $finish ;                                                   to implement a corresponding natural language specification.
+  23     end                                                           However, because no tests are provided, there is no evidence
+  24   endmodule
+                                                                       that the designs exhibit the intended functional behavior. For
+                                                                       each pair, we prompt the teacher model, GPT-4o-mini, to
+Fig. 3: Unit test for the and3 module. The buggy design                generate a unit test for the design. The test is compiled and
+(Figure 2b) times out on this test, while the corrected design         simulated with the design to check for correctness, where
+(Figure 2c) passes successfully. The test is generated by the          correctness means the design passes the simulation test.
+teacher model GPT-4o-mini using the prompt in Figure 4a,                  If the simulation fails, we extract the resulting error message
+and is used to validate and augment the original dataset, which        and re-invoke the teacher model using a refinement prompt.
+contains no tests.                                                     This prompt includes the specification, the current design and
+                                                                       test, and the error message. The model attempts to resolve the
+                                                                       failure by making minimal modifications to the design, the
+using LLMs to generate assertions, producing a functionally
+                                                                       test, or both. This refinement process repeats iteratively: each
+verified dataset of 7k examples. While sharing the same goal
+                                                                       candidate is re-simulated, and the cycle continues until the
+of improving functional correctness in fine-tuning datasets,
+                                                                       design passes the test or a maximum number of attempts is
+our work takes a different approach by generating unit
+                                                                       reached.
+tests for validation. Our final dataset contains over 125,777
+                                                                          The final output is a validated dataset D′                   =
+examples—the largest functionally validated RTL dataset to
+                                                                       {(specification, design, test)}, where each triplet contains a
+date.
+                                                                       natural language specification, a Verilog design, and unit tests.
+   Beyond data collection and synthesis techniques, several
+                                                                       A concrete motivating example is shown in Section III-B,
+works explore other methods to enhance RTL code generation
+                                                                       and the details of the algorithm and prompts are provided in
+quality. ScaleRTL [33] emphasizes reasoning by generating
+                                                                       Section III-C.
+intermediate traces and leveraging test-time compute through
+iterative self-reflection. DeepRTL [34] adopts curriculum              B. Motivating Example
+learning guided by multi-level natural language summaries.
+VeriSeek [35] applies reinforcement learning with feedback                Figure 2 presents a motivating example taken directly from
+derived from AST-level similarity between LLM outputs and              the Origen dataset [8], highlighting a key limitation of datasets
+reference designs. AutoVCoder [36] incorporates retrieval-             that rely only on syntax checks for validation. Prior work in
+augmented generation (RAG), dynamically supplying relevant             RTL generation typically assumes that syntactic correctness
+Verilog snippets to the model. CodeV [37] extends generation           is sufficient for fine-tuning, without verifying functionality
+capabilities to tasks such as fill-in-the-middle (FIM). Our            through unit tests. This example demonstrates that a design
+work adopts standard supervised fine-tuning while focusing             can compile without errors yet fail to implement the intended
+on constructing a large-scale, functionally validated dataset.         behavior. It also illustrates how our method can automatically
+Our approach is complementary and orthogonal to existing               detect and correct such issues through test generation and
+techniques.                                                            iterative refinement.
+                                                                          This example includes a natural language specification
+                                                                       (Figure 2a), a buggy RTL design from the original dataset
+                        III. M ETHODOLOGY
+                                                                       (Figure 2b), and a corrected design produced by our pipeline
+A. Overview                                                            (Figure 2c). The specification describes a simple combinational
+  We aim to improve the quality of fine-tuning datasets                module, and3, which computes the bitwise AND of three one-
+consisting of natural language specifications paired with              bit inputs: a, b, and c.
+syntactically correct Verilog designs, as seen in prior work [6]–         The original design, though syntactically valid, is functionally
+[8], [24], [26]. These datasets, including Origen [8], contain         incorrect due to several semantic issues. First, it misuses non-
+                                                                                                                                                     5
+
+
+
+
+  Prompt Template                                                          Prompt Template
+  System Prompt You are a Verilog design and testing expert. Given         System Prompt You are a Verilog design and testing expert. Analyze
+  a hardware specification described in natural language, your job is to   a failing design and its test, and make minimal yet sufficient edits to
+  generate both a correct Verilog module and a corresponding unit test     correct the issue while preserving the intended behavior specified in
+  that checks its functionality through simulation.                        natural language.
+  User Prompt                                                              User Prompt
+  • Natural Language Specification: {NL Spec}                              • Natural Language Specification: {NL Spec}
+  • Initial Implementation: {design}                                       • Previous Design and Test: {design}, {test}
+  • Your task:                                                             • Simulation Output: {error message}
+    1) Provide the unit tests for the given design.                        • Your task:
+    2) Revise the Verilog implementation if the original design fails to     1) Carefully identify the root cause of the failure by analyzing the
+        pass your test cases.                                                   code and the error message.
+    3) Follow good coding practices, such as using meaningful comments       2) Make changes to either the design or the test (or both) to resolve
+        to document key logic and decision points.                              the issue while maintaining correctness.
+    4) Use $fatal(1, "msg") to flag incorrect behavior.                      3) Output format: {"explanation": "...", "design": "...",
+    5) Output format: {"design": "...", "test": "..."}                          "test": "..."}
+
+
+ (a) Prompt for generating a Verilog module’s corresponding test              (b) Prompt for refining a failing Verilog design and test
+Fig. 4: Prompt templates provided to the teacher model for automated Verilog test generation and refinement, ensuring that the
+final design passes the generated test and matches the original natural language specification.
+
+
+blocking assignments (<=) inside a combinational always @* Algorithm 1 Dataset Augmentation with a Teacher LLM
+block, which can lead to counterintuitive synthesis results. Input: Original dataset D = {(si , di )}N
+                                                                                                             i=1
+Second, if instead used inside a sequential block, the sequence                            ▷ si : NL specification; di : RTL design
+of non-blocking assignments in the design—y <= a, then y <=                Maximum attempts T
+y & c, and finally y <= y & b—does not correctly compute Define: GenTestTpl ← prompt template for test generation
+and store in y the bitwise AND of a, b, and c. In particular,              RefineTpl ← prompt template for iterative refinement
+non-blocking assignments defer updates until the end of the Output: Augmented dataset D′ = {(si , di , ti )}M
+                                                                                                                     i=1
+current timestep, meaning that all assignments operate on the                                             ▷ ti : Generated unit test
+same initial value of y, and only the final assignment takes        1: D ′ ← ∅
+effect. Finally, if the non-blocking assignments were replaced      2: for each (s, d) ∈ D do
+with blocking ones, the code would introduce a combinational        3:     attempt ← 0, success ← false
+feedback loop, which cannot stabilize.                              4:     while attempt < T ∧ ¬success do
+   These types of errors occur because the RTL code in prior        5:         attempt ← attempt + 1
+datasets, including Origen [8], is synthetically generated by       6:         if attempt == 1 then
+teacher LLMs such as Claude 3.5 and filtered only through           7:              d, t ← LLMInvoke(GenTestTpl , s, d)
+syntax checks. Without simulation or test-based validation,         8:         else
+semantic bugs that affect functional correctness remain unde-       9:              d, t ← LLMInvoke(RefineTpl , s, d, t, err)
+tected.
+                                                                   10:         success, err ← RunVerilogTest(d, t)
+   We provide the natural language specification and the buggy
+                                                                   11:         if success then
+RTL design to the teacher model GPT-4o-mini, prompting it
+                                                                   12:              D′ ← D′ ∪ {(s, d, t)}
+to generate a unit test using the template shown in Figure 4a                     ′
+(further detailed in Section III-C). The resulting test is shown 13: return D
+in Figure 3, which sets all three inputs to 1 and checks whether
+the output y evaluates to 1 as expected. When the buggy design
+                                                                  immediately with the result of a & b & c, as required by the
+(Figure 2b) is simulated with this test, it hangs and ultimately
+                                                                  specification. This version passes the test generated by the
+times out. The bug exemplifies a combinational loop. The
+                                                                  teacher model and behaves correctly under simulation.
+always @* block is meant for combinational logic and its
+                                                                     This example underscores the importance of functional vali-
+evaluation is triggered upon changes to any of the variables
+                                                                  dation in RTL datasets. Syntax checks alone cannot catch subtle
+read inside the block. In this case, an evaluation of the block
+                                                                  but critical semantic errors. Our methodology, through teacher-
+is triggered when either y, a, b, or c changes. However, y
+                                                                  driven test generation and iterative refinement, ensures that
+is both read (on the RHS) and written (on the LHS) in the
+                                                                  each design in the augmented dataset is not only syntactically
+same block. Upon evaluating the block, it schedules an update
+                                                                  valid but also functionally validated with unit tests.
+to y, which causes a change to y. This change retriggers the
+block, leading to another scheduled update to y, and so on.
+This loop continues indefinitely, preventing the simulation from C. Algorithm and Prompts
+converging.                                                          Algorithm 1 presents our automated pipeline for transforming
+   The corrected version replaces the non-blocking assignments an unvalidated RTL dataset into a functionally validated
+with a single blocking assignment (=), ensuring that y is updated one. Starting from a dataset D = {(si , di )}N   i=1 , where each
+                                                                                                                                        6
+
+
+
+example consists of a natural language specification si and                                                              Length
+                                                                         Category                    Count
+a corresponding RTL design di (e.g., from Origen [8]), the                                                     Min        Max     Avg
+goal is to generate a unit test ti that validates the functional         NL specification (words)                  116    549     247
+correctness of the design. If the design fails to pass the test,         Design (lines of RTL)       125,777        5     225      35
+we invoke an iterative refinement loop that updates the design           Unit tests (lines of RTL)                  6     197      55
+and test until it passes or a maximum number of attempts T
+is reached. We set T = 5 in our experiments.                         TABLE II: Dataset statistics: total number of examples and
+   The procedure is powered by a teacher model, GPT-4o-mini,         length distributions for natural language specifications, RTL
+which corresponds to the LLMInvoke calls in Algorithm 1.             implementations, and unit tests in the VeriCoder dataset.
+While stronger models such as GPT-4o or o3-mini may yield
+better performance, we use GPT-4o-mini in practice because of
+the large size of the dataset (217,462 examples in Origen) and       tests average 55 lines (ranging from 6 to 197). We use the
+the high cost associated with repeated API queries to OpenAI         specification–solution pairs from this dataset to train our model,
+models.                                                              VeriCoder.
+   The process begins by prompting the teacher model with the
+test generation template (Figure 4a), together with a natural        B. LoRA Fine-Tuning Setup
+language specification and its initial RTL design (e.g., Figure 2a      Following standard practices for LLM fine-tuning, we fine-
+and Figure 2b). The model then produces a candidate unit test        tune the base model of Qwen2.5-14B-Instruct using Low-Rank
+(e.g., Figure 3) designed to check whether the design satisfies      Adaptation (LoRA, described in Section II-A), with a rank of
+the intended functionality under simulation.                         16 and a scaling factor of 32 to all linear projection layers in
+   The design and test are compiled and simulated using              the transformer. Training is conducted over 3 epochs with a
+standard Verilog tooling. If the test fails, for example due to a    batch size of 40. We adopt a constant learning rate of 1 × 10−5 ,
+timeout, incorrect output, or another runtime error, we construct    paired with a linear decay scheduler and a warm-up ratio of
+a refinement prompt (Figure 4b) that includes the specification,     0.05. The optimizer is used with a weight decay of 1 × 10−4 ,
+the failing design and test, and the simulation error message        and gradient clipping is applied with a maximum norm of 1.
+(corresponding to the err variable in Algorithm 1). This prompt
+is then passed to the teacher model, which attempts to fix the
+issue by making edits to the design, the test, or both.              C. Benchmarks and Metrics
+   The refinement process repeats until the updated design             Following the evaluation protocol established in prior
+passes simulation or the maximum number of attempts T is             work [7], [8], we benchmark against VerilogEval [9] and
+reached. Once a design successfully passes its test, the validated   RTLLM [10]. For VerilogEval, we report the standard Pass@k
+triple (si , di , ti ) is added to the output dataset D′ .           metric with k ∈ {1, 5, 10}, which estimates the expected
+   This strategy enables systematic detection and correction         probability that at least one of the top-k generated programs
+of subtle RTL bugs that cannot be identified through syntax          passes all test cases. The metric is defined as:
+checks alone. By integrating LLM-based test generation and                                           "
+                                                                                                            n−c
+                                                                                                                #
+iterative refinement into the dataset construction pipeline, we                         Pass@k = E 1 − nk 
+produce a dataset that is not only syntactically valid but also                                                k
+functionally validated through simulation.                           where n is the total number of generated programs and c is
+   While functional correctness under all possible inputs cannot     the number of correct ones. All test cases are manually created
+be guaranteed, the inclusion of unit tests makes our augmented       by experts who design the benchmarks. In all evaluations, we
+dataset substantially more robust than prior approaches that         set n = 10. For RTLLM, we report both syntax correctness
+rely solely on syntactic checking. We view this as a practical       and functional correctness using Pass@5. This evaluation setup
+and scalable step toward building higher-quality fine-tuning         aligns with that used in prior work [8].
+datasets for RTL generation. To assess quality, we manually
+reviewed 100 randomly sampled examples and found that 92%
+of the generated RTL code correctly matched the corresponding        D. Models for Evaluation
+natural language descriptions.                                     We evaluate two groups of models. The first group consists of
+                                                                 pretrained-only base models, including OpenAI’s latest releases
+                 IV. E XPERIMENTAL S ETUP                        (o4-mini, o3-mini, GPT-4o, GPT-4o-mini), Google’s Gemini
+                                                                 2.0 Flash, DeepSeek’s R1 and DeepSeek-Coder-7B-v1.5 (the
+A. Dataset                                                       base model used in prior work [8]), Meta’s LLaMA2-7B model,
+   Following the methodology described in Section III, we and Alibaba’s Qwen2.5-14B-Instruct (our base model for fine-
+construct a fine-tuning dataset comprising 125,777 examples. tuning). The second group includes fine-tuned models with
+Each example includes a natural language specification, a released weights from prior work: Origen [8], RTLCoder [6],
+corresponding RTL design, and associated unit tests. Table II and ChipGPT [27].
+summarizes key statistics: the specifications contain an average   To ensure a fair comparison, we use identical input prompts
+of 247 words (ranging from 116 to 549), RTL implementations and post-processing scripts across all models. For models
+average 35 lines of code (ranging from 5 to 225), and unit released by prior work, we do not adopt their model-specific
+                                                                                                                                    7
+
+
+
+                                                                       VerilogEval V1.0 [9]                 RTLLM V1.1 [10]
+                                                                      (using pass@k metric)               (using pass@5 metric)
+  Model Type            Evaluated Model
+                                                             Eval-Machine (%)      Eval-Human (%)       Syntax-VCS     Functional
+                                                            k=1    k=5 k=10       k=1    k=5 k=10           (%)           (%)
+                        o4-mini-2025-04-16                  61.9   67.8    68.6   64.3   66.4    67.1      86.2           72.4
+                        GPT-4o-2024-11-20                   63.7   66.5    67.1   54.3   60.4    62.2      100.0          69.0
+                        GPT-4o-mini-2024-07-18              55.7   62.4    64.3   44.7   51.6    55.1      89.7           65.5
+                        DeepSeek-R1                         65.7   70.9    72.0   62.8   69.1    69.9      79.3           58.6
+                        o3-mini-2025-01-31                  66.4   71.6    72.0   62.0   68.9    69.9      69.0           55.2
+  Base Models
+                        Qwen2.5-14B-Instruct                47.8   54.2    55.2   35.3   40.0    42.3      69.0           41.4
+                        Gemini-2.0-flash-001                60.3   62.6    63.6   52.1   57.6    59.0      65.5           34.5
+                        DeepSeek-R1-Distill-Qwen-14B        46.2   64.1    68.5   36.7   51.7    55.1      62.1           34.5
+                        DeepSeek-Coder-7B-v1.5              44.4   58.9    62.9   25.8   40.2    44.9      48.3           24.1
+                        LLaMA-2-7B                           7.0   15.6    18.9    0.4    2.1     3.8       3.4           0.0
+                        OriGen [8]                          35.9   65.1    68.5   22.3   47.5    51.9       51.7          37.9
+                        RTLCoder-DeepSeek [6]               22.0   51.4    57.3   14.7   35.2    42.3       17.2          10.3
+  Fine-Tuned Models
+  (Prior Work)          RTLCoder-Mistral [6]                17.6   46.4    56.6   12.4   31.5    36.5        3.4          0.0
+                        ChipGPT-LLaMA3.1-8B-SFT [27]        17.6   46.4    56.6   12.4   31.5    36.5       13.8          0.0
+                        ChipGPT-LLaMA2-SFT-7B [27]           0.9    4.2     7.7    0.6    2.2     3.8        6.9          0.0
+  Our Work              VeriCoder                           55.7   62.9    64.3   38.3   49.2    51.9       79.3          48.3
+
+TABLE III: RTL code generation performance across models. To ensure a fair comparison, we use the same input prompts and
+apply identical post-processing scripts, running inference with model weights released by prior work.
+
+
+prompts [8] or inference pipelines [6], [27]. Instead, we apply    variant. For a fair comparison, we do not apply any of the
+a uniform evaluation script, with the only variable being the      model-specific customized post-processing scripts that attempt
+model under test. This standardization is critical, as both        to fix syntax or header issues. Instead, we use a standardized
+input formatting and post-processing can significantly affect      evaluation script for all models, extracting Verilog code as-is
+performance. By controlling these factors, we isolate model        to ensure consistency.
+capability and enable a fair comparison.
+                                                                         b) Effectiveness of our fine-tuning: Starting from
+                         V. R ESULTS                               Qwen-2.5-14B-Instruct as our base model, VeriCoder delivers
+A. Main Evaluation Results                                         substantial gains across VerilogEval. On the VerilogEval-
+                                                                   Machine split, pass@1 jumps up by 7.6%, pass@5 by 4.0%,
+   Table III shows the results. Our major findings are as follows:
+                                                                   and pass@10 by 2.1%, and VerilogEval-Human reflects the
+      a) Comparison with prior work: VeriCoder achieves
+                                                                   same trend. On RTLLM, functional pass@5 is 7% higher
+state-of-the-art results across two RTL code generation bench-
+                                                                   than its base model. Specifically, VeriCoder even marginally
+marks, outperforming all previously released open-source fine-
+                                                                   outperforms one of the commercial models, Google’s Gemini-
+tuned models. On VerilogEval-Machine, VeriCoder attains a
+                                                                   2.0-flash, on pass@5 and pass@10 metrics of Eval-Machine as
+pass@1 accuracy of 55.7%, representing a 19.8 percentage
+                                                                   well as on RTLLM. Together, these results demonstrate that our
+point improvement over the best prior model, OriGen. On
+                                                                   fine-tuning process and our validated dataset significantly boost
+VerilogEval-Human, it reaches 38.3%, exceeding OriGen by
+                                                                   pass@k metrics and semantic correctness in RTL generation.
+16.0 percentage points. Across all evaluated k-shot settings
+(k=1, 5, 10), VeriCoder consistently maintains its lead on
+the Human split. On the RTLLM benchmark, VeriCoder                       c) Model gap remains: Despite the observed improve-
+achieves 79.3% syntax correctness and 48.3% functional ments, a substantial performance gap persists between Veri-
+correctness, surpassing OriGen’s 51.7% and 37.9%, respectively. Coder and the strongest large models. For instance, o3-
+In conclusion, VeriCoder delivers relative improvements of up mini attains 66.4% on VerilogEval Pass@1 compared to
+to 71.7% on VerilogEval and 27.4% on RTLLM in pass@k VeriCoder’s 55.7%. DeepSeek-R1 achieves 69.1% on human-
+accuracy, surpassing the previous state-of-the-art model on both graded Pass@5, versus VeriCoder’s 49.2%. Commercial LLMs
+benchmarks.                                                        such as GPT-4o reach a perfect 100.0% Syntax-VCS validity
+   To better understand the relatively low performance of and 69.0% functional correctness, while VeriCoder records
+ChipGPT [27], we examined its outputs in detail. We observed 79.3% and 48.3%, respectively. Despite the performance gap,
+that its generated RTL designs often include module headers open-source lightweight models offer compelling advantages.
+that deviate from the given specifications, revealing difficulty They provide transparency, allow for local deployment, and
+in precise instruction following. Moreover, its base model, ensure intellectual property protection, i.e., capabilities that
+LLaMA2-7B, performs even worse, suggesting that limitations are particularly important for RTL design workflows where
+in the instruction-following capabilities of the underlying security, customizability, and integration into existing toolchains
+pretrained model constrain the effectiveness of the fine-tuned are critical.
+                                                                                                                                   8
+
+
+
+                                                 RTLLM [10]           Prior Datasets    # Sampled Examples      Test Passing (%)
+                               VerilogEval [9]    (Pass@5)
+ Model                                                                RTLCoder [6]              1000                  24.4
+                                  (Pass@5)
+                                                 Syntax   Func        OriGen [8]                1000                  53.5
+ Qwen2.5-14B-Instruct (base)        46.8          69.0     41.4
+ Qwen w/ unvalidated data           53.5          75.9     44.8
+                                                                   TABLE V: Test passing rates (%) of datasets released by prior
+ Qwen w/ validated data             55.8          79.3     48.3    work on a randomly sampled set of 1000 examples.
+
+TABLE IV: We performed fine-tuning on the same base model
+using a functionally validated dataset and the functionally                   VI. D ISCUSSION AND F UTURE W ORK
+unvalidated dataset [8]. We report Pass@5 metrics for all             While VeriCoder, combining unit test generation with
+models on two benchmarks.                                          feedback-driven refinement, improves the functional correctness
+                                                                   of generated RTL code, it does not fully guarantee correctness.
+                                                                   Synthetic test cases may fail to capture all possible edge
+B. Ablation Study of Dataset                                       cases. To address this challenge, future work should explore
+                                                                   integrating formal verification techniques into the dataset
+   To assess the impact of dataset quality on RTL code
+                                                                   construction pipeline to rigorously ensure the correctness of
+generation, we conduct an ablation study using the same base
+                                                                   the generated code. Recent advancements have demonstrated
+model, Qwen2.5-14B-Instruct, fine-tuned on two datasets: (1)
+                                                                   promising results in translating natural language instructions
+the unvalidated OriGen dataset from prior work [8], and (2)
+                                                                   into formal specifications [16], [38], as well as enforcing formal
+our newly curated, functionally validated dataset. All factors,
+                                                                   constraints during LLM-based code generation [39].
+including dataset size, fine-tuning hyperparameters, training
+                                                                      Moreover, most existing approaches, including VeriCoder,
+procedures, and evaluation settings, are held constant to ensure
+                                                                   focus on small-scale RTL generation. However, practical hard-
+a fair comparison.
+                                                                   ware development often involves large, repository-level code-
+   Across all metrics, we observe a consistent improvement
+                                                                   bases with intricate cross-file dependencies and requirements
+as dataset quality increases. On the VerilogEval benchmark
+                                                                   for long-range context [40]–[42]. Recent work has begun to
+(covering both Machine and Human subsets), the base model
+                                                                   address these challenges through techniques such as combining
+achieves 46.8% Pass@5. Fine-tuning on the unvalidated dataset
+                                                                   fine-tuning with retrieval-augmented RTL code generation [43],
+raises performance to 53.5%, while our validated dataset further
+                                                                   [44]. Extending VeriCoder’s unit test generation and feedback-
+improves it to 55.8%. For RTLLM syntax correctness, the trend
+                                                                   directed refinement components to the repository scale will
+is similar: 69.0% for the base model, 75.9% for the unvalidated
+                                                                   enable LLMs to handle more real-world RTL tasks.
+version, and 79.3% when trained on validated data. Functional
+                                                                      Furthermore, reinforcement learning (RL) offers a powerful
+correctness sees even more significant improvement, rising
+                                                                   framework for further optimizing large language models’
+from 41.4% (base) to 44.8% (unvalidated) and ultimately to
+                                                                   performance beyond what is achievable through supervised
+48.3% (validated).
+                                                                   fine-tuning alone. Recent studies have demonstrated the ef-
+   These results demonstrate that functionally validated data      fectiveness of RL in enhancing LLM-based code generation
+provides more effective supervision than existing unvalidated      by incorporating diverse forms of feedback, such as test
+data. This also underscores the importance of dataset quality      case outcomes, compiler diagnostics, and formal verification
+in fine-tuning LLMs for RTL code generation.                       results [32], [45], [46]. Building on this progress, future work
+                                                                   could investigate applying RL techniques to the VeriCoder
+                                                                   dataset, using the accompanying test cases as a feedback signal
+C. Test Passing Rates of Non-Validated Datasets                    to iteratively improve RTL code generation quality.
+   We examine the quality of fine-tuning datasets released
+by prior work by evaluating their passing rates against our                               VII. C ONCLUSION
+synthetic unit tests generated by the teacher model GPT-4o-            Recent advances in Large Language Models (LLMs) have
+mini. For each corpus, we randomly sample 1,000 Verilog opened new possibilities for Electronic Design Automation
+implementations and apply the test generation and refinement (EDA), particularly in RTL code generation. However, most
+pipeline described in Section III. We then run corresponding existing datasets emphasize syntactic validity while overlooking
+unit tests against the original design and measure the proportion functional correctness, which limits the effectiveness of fine-
+of the original designs that successfully pass the generated tests. tuned models. We introduce V ERI C ODER, a model fine-tuned
+As shown in Table V, only 24.4% examples of the RTLCoder on a dataset with 125,000 examples that is validated for
+dataset [6] pass our functional tests, while OriGen [8] reaches functional correctness. This dataset is constructed using a
+53.5%.                                                              feedback-directed refinement pipeline guided by a teacher LLM,
+   OriGen’s higher pass rate aligns with its stronger code which generates and iteratively updates both RTL designs and
+generation results in Table III, hinting at a positive link unit tests until the design passes simulation. The resulting
+between dataset validity and downstream performance. These dataset consists of functionally validated triples comprising a
+findings highlight the potential value of incorporating functional natural language specification, an RTL implementation, and a
+correctness validation into fine-tuning dataset curation for better passing test. Fine-tuned on this dataset, V ERI C ODER achieves
+RTL code generation.                                                state-of-the-art results on two established RTL benchmarks,
+                                                                                                                                                                9
+
+
+
+yielding relative improvements of up to 71.7% on VerilogEval                       [16] M. Cosler, C. Hahn, D. Mendoza, F. Schmitt, and C. Trippel, “nl2spec:
+and 27.4% on RTLLM. An ablation study confirms the impact                               Interactively translating unstructured natural language to temporal logics
+                                                                                        with large language models,” in International Conference on Computer
+of functional validation on model performance, underscoring                             Aided Verification. Springer, 2023, pp. 383–396.
+the importance of high-quality training data. Future work may                      [17] C. Sun, C. Hahn, and C. Trippel, “Towards improving verification produc-
+explore formal verification and reinforcement learning to further                       tivity with circuit-aware translation of natural language to systemverilog
+                                                                                        assertions,” in First International Workshop on Deep Learning-aided
+advance AI-assisted hardware design.                                                    Verification, 2023.
+                                                                                   [18] H. Wu, Z. He, X. Zhang, X. Yao, S. Zheng, H. Zheng, and B. Yu,
+                                                                                        “Chateda: A large language model powered autonomous agent for eda,”
+                          ACKNOWLEDGMENT                                                IEEE Transactions on Computer-Aided Design of Integrated Circuits
+                                                                                        and Systems, 2024.
+  We thank Samantha Archer, Yao Hsiao, Mohammad Rah-                               [19] Z. Xiao, X. He, H. Wu, B. Yu, and Y. Guo, “Eda-copilot: A rag-
+                                                                                        powered intelligent assistant for eda tools,” ACM Transactions on Design
+mani Fadiheh and Subhasish Mitra for their discussions. This                            Automation of Electronic Systems, 2025.
+work was partially supported by a Google Research Award.                           [20] K. Xu, J. Sun, Y. Hu, X. Fang, W. Shan, X. Wang, and Z. Jiang, “Meic:
+                                                                                        Re-thinking rtl debug automation using llms,” in Proceedings of the 43rd
+                                                                                        IEEE/ACM International Conference on Computer-Aided Design, 2024,
+                              R EFERENCES                                               pp. 1–9.
+                                                                                   [21] R. Li, L. B. Allal, Y. Zi, N. Muennighoff, D. Kocetkov, C. Mou,
+ [1] M. Liu, T.-D. Ene, R. Kirby, C. Cheng, N. Pinckney, R. Liang, J. Alben,            M. Marone, C. Akiki, J. Li, J. Chim et al., “Starcoder: may the source
+     H. Anand, S. Banerjee, I. Bayraktaroglu et al., “Chipnemo: Domain-                 be with you!” arXiv preprint arXiv:2305.06161, 2023.
+     adapted llms for chip design,” arXiv preprint arXiv:2311.00176, 2023.         [22] A. Lozhkov, R. Li, L. B. Allal, F. Cassano, J. Lamy-Poirier, N. Tazi,
+                                                                                        A. Tang, D. Pykhtar, J. Liu, Y. Wei et al., “Starcoder 2 and the stack
+ [2] L. Chen, Y. Chen, Z. Chu, W. Fang, T.-Y. Ho, R. Huang, Y. Huang,
+                                                                                        v2: The next generation,” arXiv preprint arXiv:2402.19173, 2024.
+     S. Khan, M. Li, X. Li et al., “The dawn of ai-native eda: Opportunities
+                                                                                   [23] E. Dehaerne, B. Dey, S. Halder, and S. De Gendt, “A deep learning
+     and challenges of large circuit models,” arXiv preprint arXiv:2403.07257,
+                                                                                        framework for verilog autocompletion towards design and verification
+     2024.
+                                                                                        automation,” arXiv preprint arXiv:2304.13840, 2023.
+ [3] R. Zhong, X. Du, S. Kai, Z. Tang, S. Xu, H.-L. Zhen, J. Hao,
+                                                                                   [24] Z. Pei, H.-L. Zhen, M. Yuan, Y. Huang, and B. Yu, “Betterv: Con-
+     Q. Xu, M. Yuan, and J. Yan, “Llm4eda: Emerging progress in large
+                                                                                        trolled verilog generation with discriminative guidance,” arXiv preprint
+     language models for electronic design automation,” arXiv preprint
+                                                                                        arXiv:2402.03375, 2024.
+     arXiv:2401.12224, 2023.
+                                                                                   [25] S. Thakur, B. Ahmad, Z. Fan, H. Pearce, B. Tan, R. Karri, B. Dolan-
+ [4] Z. He and B. Yu, “Large language models for eda: Future or mirage?” in             Gavitt, and S. Garg, “Benchmarking large language models for automated
+     Proceedings of the 2024 International Symposium on Physical Design,                verilog rtl code generation,” in 2023 Design, Automation & Test in Europe
+     2024, pp. 65–66.                                                                   Conference & Exhibition (DATE). IEEE, 2023, pp. 1–6.
+ [5] X. Yao, Y. Wang, X. Li, Y. Lian, R. Chen, L. Chen, M. Yuan, H. Xu, and        [26] S. Thakur, B. Ahmad, H. Pearce, B. Tan, B. Dolan-Gavitt, R. Karri, and
+     B. Yu, “Rtlrewriter: Methodologies for large models aided rtl code                 S. Garg, “Verigen: A large language model for verilog code generation,”
+     optimization,” in Proceedings of the 43rd IEEE/ACM International                   ACM Transactions on Design Automation of Electronic Systems, vol. 29,
+     Conference on Computer-Aided Design, 2024, pp. 1–7.                                no. 3, pp. 1–31, 2024.
+ [6] S. Liu, W. Fang, Y. Lu, J. Wang, Q. Zhang, H. Zhang, and Z. Xie,              [27] K. Chang, K. Wang, N. Yang, Y. Wang, D. Jin, W. Zhu, Z. Chen, C. Li,
+     “Rtlcoder: Fully open-source and efficient llm-assisted rtl code generation        H. Yan, Y. Zhou et al., “Data is all you need: Finetuning llms for
+     technique,” IEEE Transactions on Computer-Aided Design of Integrated               chip design via an automated design-data augmentation framework,” in
+     Circuits and Systems, 2024.                                                        Proceedings of the 61st ACM/IEEE Design Automation Conference, 2024,
+ [7] S. Liu, W. Fang, Y. Lu, Q. Zhang, H. Zhang, and Z. Xie, “Rtlcoder:                 pp. 1–6.
+     Outperforming gpt-3.5 in design rtl generation with our open-source           [28] E. J. Hu, Y. Shen, P. Wallis, Z. Allen-Zhu, Y. Li, S. Wang, L. Wang,
+     dataset and lightweight solution,” in 2024 IEEE LLM Aided Design                   W. Chen et al., “Lora: Low-rank adaptation of large language models.”
+     Workshop (LAD). IEEE, 2024, pp. 1–5.                                               ICLR, vol. 1, no. 2, p. 3, 2022.
+ [8] F. Cui, C. Yin, K. Zhou, Y. Xiao, G. Sun, Q. Xu, Q. Guo, D. Song, D. Lin,     [29] M. Liu, Y.-D. Tsai, W. Zhou, and H. Ren, “Craftrtl: High-
+     X. Zhang et al., “Origen: Enhancing rtl code generation with code-to-              quality synthetic data generation for verilog code models with
+     code augmentation and self-reflection,” arXiv preprint arXiv:2407.16237,           correct-by-construction non-textual representations and targeted code
+     2024.                                                                              repair,” ArXiv, vol. abs/2409.12993, 2024. [Online]. Available:
+ [9] M. Liu, N. Pinckney, B. Khailany, and H. Ren, “Verilogeval: Evaluating             https://api.semanticscholar.org/CorpusID:272770433
+     large language models for verilog code generation,” in 2023 IEEE/ACM          [30] Y. Zhang, Z. Yu, Y. Fu, C. Wan, and Y. C. Lin, “Mg-verilog: Multi-
+     International Conference on Computer Aided Design (ICCAD). IEEE,                   grained dataset towards enhanced llm-assisted verilog generation,” in
+     2023, pp. 1–8.                                                                     2024 IEEE LLM Aided Design Workshop (LAD). IEEE, 2024, pp. 1–5.
+[10] Y. Lu, S. Liu, Q. Zhang, and Z. Xie, “Rtllm: An open-source benchmark         [31] E. Goh, M. Xiang, I. Wey, T. H. Teo et al., “From english to asic:
+     for design rtl generation with large language model,” in 2024 29th Asia            Hardware implementation with large language model,” arXiv preprint
+     and South Pacific Design Automation Conference (ASP-DAC). IEEE,                    arXiv:2403.07039, 2024.
+     2024, pp. 722–727.                                                            [32] S. Liu, Y. Lu, W. Fang, M. Li, and Z. Xie, “Openllm-rtl: Open dataset
+[11] Y. Tsai, M. Liu, and H. Ren, “Rtlfixer: Automatically fixing rtl syntax            and benchmark for llm-aided design rtl generation,” in Proceedings of the
+     errors with large language model,” in Proceedings of the 61st ACM/IEEE             43rd IEEE/ACM International Conference on Computer-Aided Design,
+     Design Automation Conference, 2024, pp. 1–6.                                       2024, pp. 1–9.
+[12] Y. Liao, T. Adegbija, and R. Lysecky, “Are llms any good for high-            [33] C. Deng, Y.-D. Tsai, G.-T. Liu, Z. Yu, and H. Ren, “Scalertl: Scaling
+     level synthesis?” in Proceedings of the 43rd IEEE/ACM International                llms with reasoning data and test-time compute for accurate rtl code
+     Conference on Computer-Aided Design, 2024, pp. 1–8.                                generation,” ArXiv, vol. abs/2506.05566, 2025. [Online]. Available:
+[13] Y. Fu, Y. Zhang, Z. Yu, S. Li, Z. Ye, C. Li, C. Wan, and Y. C. Lin,                https://api.semanticscholar.org/CorpusID:279243692
+     “Gpt4aigchip: Towards next-generation ai accelerator design automation        [34] Y. Liu, C. Xu, Y. Zhou, Z. Li, and Q. Xu, “Deeprtl: Bridging
+     via large language models,” in 2023 IEEE/ACM International Conference              verilog understanding and generation with a unified representation
+     on Computer Aided Design (ICCAD). IEEE, 2023, pp. 1–9.                             model,” ArXiv, vol. abs/2502.15832, 2025. [Online]. Available:
+[14] Z. Yan, Y. Qin, X. S. Hu, and Y. Shi, “On the viability of using llms              https://api.semanticscholar.org/CorpusID:276574886
+     for sw/hw co-design: An example in designing cim dnn accelerators,”           [35] N. Wang, B. Yao, J. Zhou, X. Wang, Z. Jiang, and N. Guan,
+     in 2023 IEEE 36th International System-on-Chip Conference (SOCC).                  “Large language model for verilog generation with golden code
+     IEEE, 2023, pp. 1–6.                                                               feedback,” ArXiv, vol. abs/2407.18271, 2024. [Online]. Available:
+[15] Z. Liang, J. Cheng, R. Yang, H. Ren, Z. Song, D. Wu, X. Qian, T. Li,               https://api.semanticscholar.org/CorpusID:271516462
+     and Y. Shi, “Unleashing the potential of llms for quantum computing: A        [36] M. Gao, J. Zhao, Z. Lin, W. Ding, X. Hou, Y. Feng, C. Li, and
+     study in quantum architecture design,” arXiv preprint arXiv:2307.08191,            M. Guo, “Autovcoder: A systematic framework for automated verilog
+     2023.                                                                              code generation using llms,” 2024 IEEE 42nd International Conference
+                                                                                   10
+
+
+
+       on Computer Design (ICCD), pp. 162–169, 2024. [Online]. Available:
+       https://api.semanticscholar.org/CorpusID:271516210
+[37]   Y. Zhao, D. Huang, C. Li, P. Jin, Z. Nan, T. Ma, L. Qi,
+       Y. Pan, Z. Zhang, R. Zhang, X. Zhang, Z. Du, Q. Guo,
+       X. Hu, and Y. Chen, “Codev: Empowering llms with hdl
+       generation through multi-level summarization,” 2024. [Online]. Available:
+       https://api.semanticscholar.org/CorpusID:271212791
+[38]   D. Mendoza, C. Hahn, and C. Trippel, “Translating natural language
+       to temporal logics with large language models and model checkers,” in
+       2024 Formal Methods in Computer-Aided Design (FMCAD), 2024, pp.
+       1–11.
+[39]   P. Aggarwal, B. Parno, and S. Welleck, “Alphaverus: Bootstrapping
+       formally verified code generation through self-improving translation and
+       treefinement,” arXiv preprint arXiv:2412.06176, 2024.
+[40]   C. E. Jimenez, J. Yang, A. Wettig, S. Yao, K. Pei, O. Press, and
+       K. Narasimhan, “Swe-bench: Can language models resolve real-world
+       github issues?” arXiv preprint arXiv:2310.06770, 2023.
+[41]   T. Suresh, R. G. Reddy, Y. Xu, Z. Nussbaum, A. Mulyar, B. Duderstadt,
+       and H. Ji, “Cornstack: High-quality contrastive data for better code
+       retrieval and reranking,” in The Thirteenth International Conference on
+       Learning Representations, 2025.
+[42]   N. Jain, M. Shetty, T. Zhang, K. Han, K. Sen, and I. Stoica, “R2e:
+       Turning any github repository into a programming agent environment,”
+       in ICML, 2024.
+[43]   P. Wu, N. Guo, J. Lv, X. Xiao, and X. Ye, “Rtlrepocoder: Repository-
+       level rtl code completion through the combination of fine-tuning and
+       retrieval augmentation,” arXiv preprint arXiv:2504.08862, 2025.
+[44]   Z. Li, C. Xu, Z. Shi, Z. Peng, Y. Liu, Y. Zhou, L. Zhou, C. Ma, J. Zhong,
+       X. Wang et al., “Deepcircuitx: A comprehensive repository-level dataset
+       for rtl code understanding, generation, and ppa analysis,” arXiv preprint
+       arXiv:2502.18297, 2025.
+[45]   N. Wang, B. Yao, J. Zhou, X. Wang, Z. Jiang, and N. Guan, “Large
+       language model for verilog generation with golden code feedback,” arXiv
+       preprint arXiv:2407.18271, 2024.
+[46]   J. Wang, Z. Zhang, Y. He, Y. Song, T. Shi, Y. Li, H. Xu, K. Wu, G. Qian,
+       Q. Chen et al., “Enhancing code llms with reinforcement learning in
+       code generation,” arXiv preprint arXiv:2412.20367, 2024.
+

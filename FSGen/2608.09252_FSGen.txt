@@ -1,0 +1,676 @@
+                                                 FSGen: Agile Fused and Sparse Accelerator Generator with
+                                                       Accurate Power Model for LLM Applications
+                                                                                          Jay Zhe-An Mok, Qijun Zhang, Zhiyao Xie*
+                                                                                         Hong Kong University of Science and Technology
+                                                                                                         Hong Kong
+                                                                                      {jzmok,qzhangcs}@connect.ust.hk,eezhiyao@ust.hk
+                                         Abstract                                                                                They also propose an ML-guided design exploration strategy. Stel-
+                                         With the growing demand of artificial intelligence (AI) applications,                   lar [7] is a generator framework for sparse systolic arrays for matrix
+                                         large language models (LLMs) have become important workloads in                         multiplication kernels, supporting data compression and different
+                                         many domains. The question of how to efficiently generate optimal                       fine-grain sparsity dataflows. However, current frameworks have
+                                         AI chip accelerator designs remains unresolved and challenging.                         several limitations as summarized below.
+                                         Currently, there is a lack of end-to-end design methodologies for                          Limited Design Space Configurability. Important candidate
+                                         efficient design space exploration (DSE). We propose FSGen, an                          designs are missing from prior hardware generators [4, 7]. 1) Fused
+                                         agile framework for attention-based LLM accelerator generation                          operation dataflows, which greatly reduce intermediate tensor stor-
+                                         with an early-stage PPA estimator. FSGen supports fused operator                        age by fusing multiple kernels and are often used for accelerating
+arXiv:2608.09252v1 [cs.AR] 10 Aug 2026
+
+
+
+
+                                         dataflows and sparsity with a diverse design space and finds designs                    LLM operations, remain underexplored. Dataflow is very important
+                                         with 1.4× better power efficiency or 10× speedup with similar PPA                       in the PPA trade-offs of customized AI chips [11, 13]. 2) Sparsity
+                                         metrics compared to prior work. Pareto-optimal designs have much                        configurability at both the algorithm and hardware implementation
+                                         better performance over a wide range of LLM benchmarks and have                         level is also limited. Sparsity is important for optimizing energy
+                                         58× better figures of merit (FoM). Design exploration is also faster                    and performance. Prior work [7] only supports one or a limited set
+                                         due to our PPA estimators, which have better accuracy than prior                        of sparsity and sparse networks, and is unable to compare multiple
+                                         art and reduce DSE runtime drastically.                                                 types of sparsity in a unified framework.
+                                                                                                                                    Insufficient Support to Implementation. Many design ex-
+                                         1    Introduction                                                                       ploration tools for LLM [22, 25] do not support automated RTL
+                                                                                                                                 generation, preventing users from verifying their designs and qual-
+                                         Recently, artificial intelligence (AI) applications have grown rapidly,                 ity of results (QoR) on FPGAs or as digital ASICs.
+                                         large language models (LLMs) have become important workloads                               Limited Early-Stage Estimator Accuracy Due to Simplifi-
+                                         in advanced chatbots, speech, visual, audio, and industrial automa-                     cation. Existing architecture exploration tools suffer from over-
+                                         tion domains. LLM inference on edge hardware has become an                              simplified power models. Several works assume that the per-operation
+                                         important application that is becoming more prevalent in embed-                         power and energy are constant or limited to several states [11, 17,
+                                         ded hardware in order to address issues of data security, network                       21]). In reality, the energy is highly sensitive to input activities.
+                                         latency, and inefficiencies for cloud and server solutions [24].                           To overcome these challenges, we propose FSGen, an open-source
+                                             However, optimizing customized AI chip solutions for running                        agile framework for attention-based LLM accelerator generation
+                                         LLM workloads remains a challenge. First, it remains challenging                        with early-stage ML-estimators† . The main contribution of our
+                                         to define and characterize a comprehensive design space for hard-                       work is a representation for sparse and fused operator dataflows
+                                         ware solutions. Second, due to the exponential design space and                         that is more flexible and expressive of various LLM accelerators
+                                         large design size of AI chips, design and optimization efficiency                       and enables efficient exploration of a larger design space compared
+                                         still remains a difficult problem. To alleviate the issue, end-to-end                   with prior works. We support multi-level sparsity architectures, full
+                                         AI chip hardware generators for efficient design have been pro-                         configurability over fused operator tilings and loop orders, which
+                                         posed by prior works. TensorLib/Rubick [9, 14] generates systolic                       allow more energy-efficient and high-performance designs to be
+                                         and multicasting spatial arrays for AI chip kernels. They propose                       found. Our contributions are summarized below.
+                                         a concise hardware design space and an exploration strategy that
+                                         prunes invalid designs and enables efficient design exploration.                             • A Comprehensive Design Space. FSGen supports full con-
+                                         BinaryLLM [4] uses low-bit quantization and generates systolic                                 figurability of fused operator dataflows and sparsity for LLM
+                                         arrays for the LLM workload. They include KV cache support and                                 acceleration. Fused operator greatly reduces memory ac-
+                                         a limited set of fused operations (i.e. matrix multiply + activation).                         cesses and improves performance. We also propose the sparse
+                                                                                                                                        set and tiling, a unified representation which bridges the gap
+                                         ∗ Corresponding   author.                                                                      between high-level design and sparse hardware.
+                                                                                                                                      • Automated Generator from Design Space to Implemen-
+                                                                                                                                        tation. A highly configurable end-to-end Chisel-based RTL
+                                         This work is licensed under a Creative Commons Attribution 4.0 International License.          generator, enabling agile implementation and verification.
+                                         DAC ’26, Long Beach, CA, USA
+                                         © 2026 Copyright held by the owner/author(s).
+                                         ACM ISBN 979-8-4007-2254-7/2026/07
+                                         https://doi.org/10.1145/3770743.3804052                                                 † Code   released at https://github.com/hkust-zhiyao/FSGen
+    Fused Attention          Compute-Centric Algorithm                DMA and
+                                                                                                       xn×e           KVQ      Multi-Head      Qh×n×d     Softmax          Ph×n×n         Output      On×d
+                                                                      Controllers
+                            for i<-[0,D)                                                            Input Tokens    Generation Transpose       Query
+                                                                                                                                                                                           Map
+    MM     MM       MM                                                L1 Memory                                                                                        Attention Scores               Output
+                             for j<-[0,M)                                                                            Q = WQ x       T(1,0,2)
+      MM                       for k<-[0,N)                        Bank    Bank       Bank                                                               P = SM(KQ)                   O = PV+x
+                                if(q(i,j) == 0)                                                                      K = WK x       T(1,0,2)
+                                                                   Bank    Bank       Bank                                                                             Vh×n×d
+     Softmax                      S(i,j,k)+=q(i,j)*k(k,j)                                                                                      Kh×n×d                  Value
+                                                                       Networks                                                                 Key
+                                 θ( S(i, j,k) ) = PE(i,j) | T(1)                                                     V = WV x       T(1,0,2)
+               MM
+                                                                   Crossbar        Systolic
+                             O     ✔                                                                                               (a) Prefilling: Multi-head Attention
+     Fused Softmax          PE   PE     Virtual and                Multicast Serializer
+                             ✔     O    Sparsity Tilings                                                x1×e          KVQ      Multi-Head      Qh×1×d      Softmax        Ph×1×n           Output      O1×d
+           Max              PE   PE                                    PE Array
+                                                                                                                    Generation Transpose        Query                                       Map
+           Exp                Φ( 0,0,1) = (q(0,0) == 0) (skip O)      PE      PE     PE
+                                                                                                     Input Tokens    Q = WQ x                                         Attention Scores                 Output
+                                                                                                                                    T(1,0,2)
+                              Φ( 0,1,1) = (q(0,1) == 0) (valid✔)                                                     K = WK x       T(1,0,2)              P = SM(KQ)                      O =PV + x
+    MAdd                                                              PE      PE     PE
+                             ✔ ✔ Physical Tiling and
+                            PE   PE
+                                                                      PE      PE     PE                                         K Cache
+                                                                                                                                               Kh×n×d                   Vh×n×d
+                 Div                    Spacetime Domain
+                                                                                                                                                                         Value
+                                                                                                                     V = WV x                    Key
+    (a) Top-Level            (b) Dataflow and Sparsity             (c) Architecture                                                 T(1,0,2)
+                                                                                                                                                        V Cache
+     Operations                   Representations                       Design
+                                                                                                                                   (b) Decoding: Multi-head Attention
+
+Figure 1: Our proposed design space and generator covering                                          Figure 2: Typical attention flows. (a) Prefill-Stage Multi-Head
+(a) fused operations, (b) sparsity, and (c) architecture.                                           Attention (b) Decode-Stage Multi-Head Attention.
+     • Efficient Exploration of AI Accelerators. FSGen supports                                     in efficient design exploration. We now discuss the high-level fused
+        fast and accurate early-stage ML-based PPA estimators for                                   operator dataflow (Sec. 3.1) and sparsity representations (Sec. 3.2).
+        power modelling. The model is fast to train, accurate, and
+        generalizes well to full designs. Based on our generator and                                3.1        Fused Operator Dataflows for LLM
+        early-stage models, we enable efficient early-stage design                                  Fused operator dataflows are equivalent to multiple perfect loop
+        space exploration and rapid implementation and verification                                 nests sharing a common set of loop variables and iterators. We apply
+        of designs, reducing design time and difficulty.                                            fused operator dataflows to important LLM layers, such as attention,
+   In the remaining sections, we introduce the background (Sec. 2),                                 feed-forward networks (FFN), KVQ generation, and normalization
+FSGen’s high-level representations (Sec. 3), hardware design space                                  layers. Referring to Fig. 2, multi-head attention (MHA) consists
+(Sec. 4), hardware generator (Sec. 5), and PPA estimators (Sec. 6).                                 of several tensor algebras. The fused operator iteration domain
+                                                                                                    for the prefill stage is represented as several loop instances 𝑆𝑖 ,
+2    Background                                                                                     with iterators 𝑛® = (𝑏, 𝑛, 𝑚, ℎ, 𝑑, 𝑒, 𝑜), which are the batch, query,
+Hardware generators are an agile design methodology for converting                                  key/value sequence, head, hidden size, and input/output embedding,
+algorithms into hardware. Referring to [13, 14], algorithms are                                     respectively, and SM refers to softmax. The fused operator chains
+composed of loop instances and a tensor algebra. The iteration                                      the softmax and output operations to the attention score, targeting
+domain 𝐷𝑆 is the set containing all loop instances 𝑆, which is a                                    the main bottleneck. 𝑆 1, 𝑆 2, 𝑆 3 represent score calculation, softmax
+tensor algebra indexed by loop iterators 𝑛. ®                                                       and the output matrix multiplication, respectively. The iterators
+                    𝐷𝑆 = {𝑆 (𝑛)|
+                               ® 𝑛® = (𝑖, 𝑗, ...)}              (1)                                 and shapes can be inferred from Fig. 2.
+                                                                                                               𝑆 1 : 𝑆 += 𝑄 × 𝐾; 𝑆 2 : 𝑃 = SM(𝑆); 𝑆 3 : 𝑂 = 𝑉 × 𝑃 + 𝑥                                        (3)
+   A spatial array consists of a processing element (PE) array, mem-
+ory and interconnects. The space-stamp is 𝑃𝐸 (𝑝)® where 𝑝® is a posi-                                  The decoding stage is similar. The key difference is that only
+tional index of the PE array. The time-stamp 𝑇 (𝑡®), 𝑡® = (𝑡 0, 𝑡 1, ..., 𝑡𝑛 )                      1 token is generated, and prior key-value tokens are loaded from
+corresponds to the schedule, where 𝑡 0 corresponds to the innermost                                 the KV cache. The complete fused operator dataflow is a series of
+loop and 𝑡𝑛 the outermost. Together, the space- and time-stamps                                     dataflows for each iteration domain 𝐷𝑆𝑖 and PE array 𝑃𝐸𝑖 ,
+form the space-time domain 𝐷𝑠𝑡 .
+                                                                                                                                 Θ𝑖 = {𝑆𝑖 (𝑛)
+                                                                                                                                           ® →        ® 𝑖 (𝑡®))}
+                                                                                                                                              − (𝑃𝐸𝑖 (𝑝)|𝑇                                                   (4)
+   A spatial dataflow Θ is a mapping from a loop instance 𝑆 to a
+space- and time-stamp of a spatial architecture.                                                       Group-query attention (GQA) is very similar to MHA, but with
+                                                                                                    the query partitioned into groups 𝑔 that share the same KV heads
+                       Θ𝐷𝑆→
+                          − 𝐷𝑠𝑡 = {𝑆 (𝑛)
+                                      ® →       ® (𝑡®))}
+                                         − (𝑃𝐸 (𝑝)|𝑇                                          (2)
+                                                                                                    across all groups. Other layers are similarly represented.
+A fused operation dataflow, known as kernel or operation fusion, is
+a topology on multiple dataflows. Fused operation allows intermedi-                                 3.2        Sparse Dataflows
+ate tensors to be passed directly to the next PE array for processing,                              We now discuss our sparsity representation. Our framework can eas-
+thereby reducing costly memory accesses [1, 15]. Fig. 1 (a) shows                                   ily represent sparse combinations and group sparsity, which are not
+fused operator dataflows for attention and softmax.                                                 easily expressed by sparse data structures from prior works [7, 22].
+                                                                                                    Our sparse dataflows are also more general and flexibly configured,
+3    Accelerator High-Level Representation                                                          improving the design space.
+FSGen’s representation can characterize complex dataflows such                                         Sparse Set and Mapping. The sparse set 𝑄 is a set of sparse
+as fused operators, i.e., multi-nested imperfect loops, which are                                   mappings Φ(𝐹 (𝑛)),
+                                                                                                                    ® which map from iterators 𝑛® and tensors 𝑥,    ® 𝑦...
+                                                                                                                                                                       ® to
+more realistic of industrial designs and represent a larger variety                                 the Boolean domain B𝐹 (𝑛)® = {0, 1} 𝐹 ®(𝑛) , where 𝐹 (𝑛)
+                                                                                                                                                          ® is the cartesian
+of designs, ranging from softmax to fused matrix multiply chains,                                   product of a subset of iterators.
+unlike prior works such as [7, 9, 14] that only consider perfectly
+                                                                                                              𝑄 𝐷𝑆 × (𝐷𝑥 ,...)→     ® = {Φ[𝑛,
+                                                                                                                              − B𝐹 (𝑛)     ® 𝑥,
+                                                                                                                                              ® ...] (𝐹 (𝑛))
+                                                                                                                                                         ® | 𝑛,
+                                                                                                                                                             ® 𝑥® ∈ 𝐷𝑥 , ...}                                (5)
+nested loops and single dataflows. In addition, unlike prior art that
+couples sparsity to dataflow [7], FSGen’s sparsity design spaces are                                  We highlight several examples of sparse sets 𝑄 used in our
+defined mathematically, general and orthogonal to dataflow, aiding                                  work. Weight sparse key generation as in [12] is represented as
+                 Φ1(m,n) = K(mm,m)==0                                            Φ(m,n) = n-α < m                       x                                  y                        z
+                 Φ2(m,n) = Y(m,n) == 0                                            Φ(m,n) = n < β                     (TB,TI )      MM1                 (TB,TN)        MM2        (TB,To)                                 MM         MM       MM       MM
+                                                                                                                                                                                                                                                                 Wk
+                                                                                                                                                                                                  MM        MM                                                   x
+                                                                                                                             W1 (TN,TI )                          W2 (TO,TN )                                                                                    Wq
+                       0                                                                               m+1
+ DRAM           X          to PE     + +
+                                      +         X   0
+                                                         L1              n+1
+                                                                                    n                  n-α
+                                                                                                                            MM1: TB,TI, TN                       MM2: TB,TO, TN                         MM                   MM                MM
+                                                                           0                                   m
+                       0                            0
+                                                                                                         0                        Cycles: I/TI
+        01
+                                   ZeroMap 01                                                                                     x              ...                   ...                          Softmax               Softmax            Softmax
+ZeroMap                                                       sel_logic(n < β,           sel_logic(n-α < m,
+        10                                 10                                                                                     y
+                                                              n < nbound)                m < mbound)
+              Input                           Output                                                                              z                       Stalled MM2                             No hit, wait all     Wk hit, wait Wq, x    X hit, wait Wq, Wk
+                (a) Memory, Value                                            (b) Memory, Group
+                                                                                                                          x                                y                          z
+                                                                                                                      (TB,TI )
+                                                                                                                                   MM1                 (TB,TN)
+                                                                                                                                                                      MM2        (TB /β,To)       MM         MM            MM           MM    MM        MM
+                       Φ(m,n) = K(m)==0                        Φ(mm,nn) = P(K(mm,m)) × P(Q(nn,n))) < λ                                                                                              K            Q          K           Q       K           Q
+                                                                                                                            W1 (TN,TI )                       W2 (TO, TN /α)
+                                                                                                                           MM1: TB,TI, TN                    MM2: TB /β,TO, TN /α                       MM                      MM                    MM
+                                      (0,0)     (0,1)
+             X (0,0)       (0,1)                                             X             X (0,0)
+                                                                                                                                 Cycles: I/TI                                                       Softmax                  Softmax              Softmax
+                                      (1,0)      (1,1)                                                 (0,1)                      x              ...                   ...
+                                                                                                                                                                       ...                                                                              SM
+                                                                                                                                  y                                                                K hit, wait Q          KQ hit, skip K,Q    SM hit, skip all
+                                        Merge Network
+ sel_logic     (1,0)       (1,1)                                 sel_logic                     (1,0)   (1,1)                      z                Better Utilized MM2
+ (K==0)                                + +       + +
+                                        +         +              (Φgroup)
+                                                                                                                                (a) Hetereogenous Tiling                                                         (b) Cache Strategy
+              Input                        Output                        Input            Compute Array
+                 (c) Compute, Value                                          (d) Compute, Group
+                                                                                                                                   Figure 4: Fused operator dataflow optimizations.
+Figure 3: Different types of sparsity from sparse mappings.
+                                                                                                                     dataflow, there are regular cache hit cases, and when both query
+𝑄 𝑤 = {Φ𝑤 (𝑛) ® = (𝑊𝐾 (𝑒, 𝑑) == 0)}, where 𝑊𝐾 is the key generation                                                  and keys have cache hits, upstream arrays can be entirely skipped.
+weights. Window attention as in [3] is 𝑄 𝑤𝑖𝑛 = {Φ𝑤𝑖𝑛 (𝑛)
+                                                      ® = (𝑛 −𝑚 ≤
+                                                                                                                     4.1.3 LLM Dataflow Optimizations. We implement two important
+𝑊 )&(𝑛 − 𝑚 ≥ 0)}, where 𝑊 is the window length, 𝑛 and 𝑚 are
+                                                                                                                     optimizations targeting LLMs. First, to support both LLM stages, we
+the attention query and key’s sequence length dimensions, respec-
+                                                                                                                     modify the fused operator dataflow to be reconfigurable. The prefill
+tively. For query-key pruning as in [26], given 𝑚𝑚, 𝑛𝑛 secondary
+                                                                                                                     mode is the same as the original dataflow. The decode mode allows
+tilings, P is average pooling, omitting the batch, head and hidden
+                                                                                                                     key and values to be read from the cache, skipping extraneous KVQ
+size iterators for simplicity,
+                                                                                                                     generation. Second, we modify the softmax fused operator dataflow
+      𝑄𝑔 = {Φ𝑔 (𝑛𝑛, 𝑚𝑚) = TopK(P(𝑞[𝑛𝑛, 𝑛]) × P(𝑘 [𝑚𝑚, 𝑚]))}                                                    (6)   to perform online softmax [16, 18], effectively obviating a large
+                                                                                                                     softmax input cache and improving utilization.
+Note that in the final example, the output domain is a subset of
+the full domain, namely 𝐹 (𝑛) ® = 𝑛𝑛 × 𝑚𝑚 ⊂ 𝑛® = 𝑛𝑛 × 𝑚𝑚 × 𝑛 × 𝑚.                                                    4.2              Sparsity Hardware Design Space
+As a result, we observe that a sparse mapping Φ is value-based,
+                                                                                                                     Sparse accelerators contain a PE array and several sparse networks,
+if 𝐹 (𝑛)
+      ® = 𝑛, ® which means fine-grain values determine skipping.
+                                                                                                                     which determine the data selected into the PE array. In order to
+Otherwise, it is group-based because a group of tensors are skipped.
+                                                                                                                     support both value and group-based sparsity, the sparse network is
+   Sparse Dataflow. Compute- and memory-based sparse dataflows
+                                                                                                                     multi-level: the group-level network determines the coarse-grained
+are bindings between 𝑄 and a dataflow Θ, or the DMA unit, respec-
+                                                                                                                     group of tensors to enter the PE, and the value-level network then
+tively. Fig. 3 shows the main types of sparse dataflows, including the
+                                                                                                                     selects the fine-grained values. The sparse dataflow and sparse
+sparse mapping Φ and its location. Sparse dataflow bridges the gap
+                                                                                                                     tilings define the hardware. A sparse tiling encompasses the physical
+between the high-level design space and the underlying hardware.
+                                                                                                                     sub-tile 𝑇 , physical tile 𝑇𝑇 , virtual tile 𝑆, and virtual group tile 𝑆𝑆.
+                                                                                                                     Intuitively, 𝑇𝑇 represents the PE array size, and 𝑆 and 𝑆𝑆 the value-
+4       Hardware Design Space                                                                                        and group-level network, respectively. 𝑇 allows partitioning of the
+The hardware design space is the set of mappable designs from                                                        value-level network to improve timing. The compact notation for
+the high-level representations. We present several methods that                                                      the sparse tiling of iterator 𝑖 is 𝑖 = 𝑇𝑖 : 𝑇𝑇𝑖 : 𝑆𝑖 : 𝑆𝑆𝑖 . We now discuss
+benefit performance and support design spaces that are not well                                                      the design space for each type of sparse mapping Φ.
+supported by previous generators [4, 7]. We now discuss fused
+operator (Sec. 4.1) and then sparsity hardware spaces (Sec. 4.2).                                                    4.2.1 Compute-Value Sparse Design Space. Compute-value sparse
+                                                                                                                     mappings are mapped into sparse networks. Sparse networks, or
+4.1           Fused Operator Design Space                                                                            crossbars, are configured by the parameters copy c, group g, mul-
+                                                                                                                     ticast m, input/output ports i and o, and systolic s. As illustrated
+Fused operator dataflows are composed of multiple dataflows, each                                                    in the top right of Fig. 5, c is the fan-in of each input port, g the
+is configured by a set of iterator tilings, loop order, and tensor ac-                                               number of crossbars, m the fan-out of each output port, and s the
+cesses as determined by reuse analysis [9]. Various data-stationary
+dataflows are set by the loop order (𝑡®𝑙𝑜𝑜𝑝 = (𝑡 1, ..., 𝑡𝑛 ) time-stamps).
+We now discuss other important configurable spaces.                                                                   Algorithm 1: Compute-based Value Sparsity Mapping
+4.1.1 Hetereogenous Tiling Strategy . When tilings of different PE                                                       Input : High-Level Parameters (Φ, 𝑇𝑇 , 𝑇 , 𝑆, Θ, 𝑛),   ® Tensor 𝑥.
+arrays are the same, as in [8, 20], downstream arrays are under-                                                         Output : Sparse Network Configuration for 𝑥 (𝑐, 𝑔, 𝑖, 𝑜, 𝑚)
+utilized because they need to wait for valid upstream data. To                                                       1   𝐴, 𝐸, 𝐼       ▷ Full, external, and inner iterators of a tensor
+improve utilization, we propose a heterogeneous tiling strategy.                                                     2   𝐵𝑥 = {® 𝑛}/𝐴𝑥 ; 𝐵 Φ = {® 𝑛}/𝐴Φ ;          ▷ Iterator complements
+From Fig. 4 (a), downstream tilings can be smaller, as long as the                                                   3   if 𝐴𝑥 ∈ 𝐴Φ then
+                                                                                                                                        𝐸Φ            𝐵Φ          ÎΦ
+                                                                                                                                                                  𝐴         ÎΦ
+                                                                                                                                                                            𝐴
+bandwidth is less than the upstream bandwidth. The maximum                                                                   c = 1; g = 𝑇𝑇
+                                                                                                                                        Î             Î
+                                                                                                                                                          𝑇𝑇𝑖 ; i= 𝑆𝑔𝑖 ; n = 𝑇𝑇𝑔 𝑖 ;
+                                                                                                                                             𝑇𝑖 ; m =
+                                                                                                                                               𝑖
+                                                                                                                     4
+utilization is when the bandwidths are matched.                                                                                                                   𝑖                           𝑖              𝑖                      𝑖
+                                                                                                                     5   else
+4.1.2 Fused Operator Intermediate Tensor Cache. Cache buffer                                                                                                                 𝐸𝑥
+                                                                                                                                                                             Î  𝑇𝑇𝑖                         1
+                                                                                                                                                                                                                 𝐸𝑥
+                                                                                                                                                                                                                 Î              𝐼𝑥
+                                                                                                                                                                                                                                Î               𝐴
+                                                                                                                                                                                                                                                Î𝑥    𝑇𝑇𝑖
+sizes for each tensor in the dataflow can be tuned. We propose a                                                     6                c = 𝑆 (𝐵𝑥 ); g =                             𝑇𝑖      ; m = 1; i=      𝑔          𝑇𝑇𝑖           𝑆𝑗; n =           𝑔     ;
+                                                                                                                                                                             𝑖                                     𝑖            𝑗                 𝑖
+multi-tensor caching strategy. As shown in Fig. 4 (b) for an MHA
+                   c=1; g=1; i=o; m=1;                            c=1; g=1; i>o; m=1;                           c>1; g=1; i>o; m=1;                    c=1; g>1; i>o; m=1;                        groups g
+                                                                                                                                                                                       copy c
+                                                                                                                                                             ×                                     X
+                            PE               PE                                 PE           PE                                 PE           PE                      PE        PE          input i:output o
+                           (0,0)            (0,1)                  ×           (0,0)        (0,1)                     ×        (0,0)        (0,1)                   (0,0)     (0,1)
+
+                                                                                                                                                             ×                                      X
+                           PE                PE                                 PE           PE                                  PE          PE                      PE         PE                    multicast m
+                          (1,0)             (1,1)                              (1,0)        (1,1)                               (1,0)       (1,1)                   (1,0)      (1,1)
+                                                                                                                                                                                                Sparse Network
+                      (1a) Unicast                               (1b) Cbar-UCast                          (1c) MCast-Cbar-UCast                        (1d) Group-Cbar-UCast                    Configurations
+                   c=1; g=1; i=o; m>1;                           c=1; g=1; i>o; m>1;                                c>1; g>1; i>o; m>1;               c=1; g>1; i>o; m>1;               c>1; g>1; i>o; m=1;
+
+                                                                                                                                                         X
+
+
+
+
+                                                                                                                                                                                                          ×
+                                                                                                                                                                                                              ×
+                                                                                                                                                                                         ×
+                                                                                                                         ×
+
+
+                                                                                                                                     ×
+
+
+
+
+                                                                                                                                                                                                 ×
+                           PE               PE                              PE           PE                                                                       PE         PE
+                          (0,0)            (0,1)                    X      (0,0)        (0,1)                                                                    (0,0)      (0,1)
+                                                                                                                              PE          PE                                                       PE             PE
+                                                                                                                             (0,0)       (0,1)           X                                        (0,0)          (0,1)
+                                                                             PE          PE                                                                                                        PE             PE
+                           PE               PE                                                                                PE          PE                      PE         PE
+                                                                            (1,0)       (1,1)                                                                                                     (1,0)          (1,1)
+                          (1,0)            (1,1)                                                                             (1,0)       (1,1)                   (1,0)      (1,1)
+                      (2a) Multicast                             (2b) Cbar-MCast                          (2c) MCast-Cbar                             (2d) Group-Cbar-MCast             (2e) MCast-Group-Cbar
+                   c=1; g=1; i=o; m>1;s=1;                       c=1; g=1; i>o; m>1;s=1;                     c>1; g>1; i>o; m>1;s=1;                  c=1; g>1; i>o; m>1;s=1;           c>1; g>1; i>o; m=1;s=1;
+                                                                                                                                                         X
+
+
+
+
+                                                                                                                                                                                                             ×
+
+                                                                                                                                                                                                                     ×
+                                                                                                                                                                                          ×
+
+                                                                                                                                                                                                   ×
+                                                                                                                                        ×
+                                                                                                                         ×
+                        PE              PE                                    PE           PE                                                                     PE         PE
+                       (0,0)           (0,1)                                 (0,0)        (0,1)                                                                  (0,0)      (0,1)
+                        PE              PE
+                                                                    X                                                         PE             PE
+                                                                                                                                                         X
+                                                                                                                                                                                                      PE             PE
+                                                                              PE           PE                                (0,0)          (0,1)                                                    (0,0)          (0,1)
+                       (1,0)           (1,1)                                 (1,0)        (1,1)                                                                                                       PE             PE
+                                                                                                                              PE          PE                      PE         PE
+                                                                                                                                                                                                     (1,0)          (1,1)
+                                                                                                                             (1,0)       (1,1)                   (1,0)      (1,1)
+                      (3a) Systolic                              (3b) Cbar-Systolic                       (3c) Mcast-Systolic-Cbar                    (3d) Group-Cbar-Systolic          (3e) Systolic-Group-Cbar
+
+ Figure 5: Design space of networks with a 2×2 PE Array. The space is derived from sparse mappings Φ and sparsity tilings.
+
+systolic movement as determined by reuse analysis similar to [9].                                                                       4.2.2 Compute-Group Sparsity Design Space. Compute-value group
+Fig. 5 tabulates the space of sparse networks with a 2×2 array. There                                                                   sparse mappings are configured by 𝑆 and 𝑆𝑆, and use a similar al-
+are two cases for each parameter, i.e., 𝑐, 𝑔, 𝑠, 𝑚 = 1 or > 1, 𝑖 = 𝑜 or 𝑖                                                               gorithm to Algorithm 1 to map sparse networks. The main change
+> 𝑜. Hence, there are 25 = 32 network topologies for each tensor.                                                                       is 1) the network’s 𝑖 and 𝑜 correspond to 𝑆𝑆/𝑆 and 1 instead of 𝑆
+Removing invalid and inefficient cases (copy and multicast both                                                                         and 𝑇𝑇 , and grouping no longer exists because the sparse network
+greater than one), as shown in Fig. 5, there are a total of 14 net-                                                                     is not affected by critical path delay issues, and 2) networks are
+works: rows (1) are unicast, (2) multicast, and (3) systolic networks;                                                                  placed before the value ones (or PE array), as shown in Fig. 3 (d).
+columns (a) are non-sparse cases, (b) single networks, (c) grouped
+                                                                                                                                        4.2.3 Memory-based Sparsity Design Space. Memory-based sparse
+networks, (d) multicast networks, and (e) mixed combinations.
+                                                                                                                                        mappings change the state machine (FSM) in the DMA unit. Memory-
+   Algorithm 1 shows how high-level parameters are mapped to
+                                                                                                                                        value sparsity, otherwise called data compression, reduces memory
+sparse network parameters. The key idea behind algorithm 1 is to
+                                                                                                                                        calls by invalidating and skipping unnecessary off-chip requests.
+use 𝑇𝑇 and 𝑇 to configure the group, which reduces critical path
+                                                                                                                                        Memory-based group sparsity changes the main loop instance
+delays, and 𝑆 and 𝑇𝑇 to configure the ratio of the N:M fine-grained
+                                                                                                                                        counter, which will increment to the specified bounds set by the
+sparsity network to improve throughput. Internal iterators, such
+                                                                                                                                        sparse mapping’s condition.
+as the input channel of matrix multiply, do not need to be grouped
+because they are reduced. 𝑠 is determined by reuse analysis, as in [9].
+                                                                                                                                        5           Hardware Generation
+For example, for weight sparse matrix multiply with sparse tilings,
+Φ𝑤 = (𝑤 == 0), tensor 𝑥 maps to 𝑐 = 𝑇𝑇
+                                                    𝑇𝑇𝑏              𝑇𝑇𝑏                                                                Our work generates attention-based LLM accelerator core RTL in
+                                          𝑇𝑛 , 𝑔 = 𝑇𝑏 , 𝑚 = 1, 𝑖 = 𝑔𝑆𝑖 .
+                                            𝑛
+                                                                                                                                        an agile, automated and efficient manner using Chisel [2]. Fig. 6
+Depending on the sparse tilings, the network can become grouped
+                                                                                                                                        shows the flow. We highlight the steps used in hardware generation.
+networks (c) or mixed combinations (e) because 𝑚 = 1. Output
+                                                                                                                                           High-Level Design Specification Input. The input consists
+mergers are also added to collect outputs from different groups.
+                                                                                                                                        of the attention type, dataflow, and sparsity configurations. Fused
+                                                                                                                                        dataflow parameters include loop order, tilings, and cache sizes.
+   High-Level Specs                        Constraints               V                VCache                        Out
+                                                                     K                             Online                               Sparsity parameters include the location, sparsity set and tilings.
+                                                                                                  Softmax           SCache
+                                                                     Q        KQCache
+                                                                                            Score                DMA &                     Design analysis and Hardware Output. PEs are determined
+   Fused Operator                                                                                               Controller
+     Dataflow                                          PE,                                                                              from the dataflow, similar to [9], but with queues added in between
+      Analysis                  Tiling               Network,        K
+                               Analysis              Memory          Q            X                      PE           PE
+                                                                                                                                        arrays and pipelines to support fused operation. Memory arrays
+      Sparse Set                                    Topologies       S                    X             (0,0)        (0,1)
+       Analysis                                                      K - Systolic                               +
+                                                                                                                                        are based on constraints and sized to store a virtual tile per cy-
+                                                                     S - Multicast Reduce                                               cle. Compute-based sparsity networks are based on Algorithm 1.
+         PE Array               Sparsity              L1/Cache       Q - Multicast-Cbar                  PE           PE
+                                                                                                        (1,0)        (1,1)
+         Config                 Config                Config         Group Sparsity:                                                    Memory-based sparsity modifies the DMA’s FSM controller. The
+                                                                     PHI(nn) = {f(Q(nn,n))}                     +
+                         Memory                      Sparsity            Controller             Top-Level
+                                                                                                                                        units are then connected to form the top-level module, which ex-
+    PE Array
+   Generation           Generation                  Generation           Generation             Generation                              poses an AXI programming interface.
+                                                                                                                                           Software-compiler and Testbench Support. The compiler
+   PE Array             SRAM IP /                    Sparse                DMA                  Testbench
+   Templates            Templates                   Templates            Templates              Generation                              reads in LLM models, loads weights, and converts each layer into
+                                                                                                                                        executable kernels. The testbenches support kernel-level simulation,
+Figure 6: Our hardware generation flow. High-level design                                                                               e.g., attention, FFN; full-layer simulations execute multiple kernels.
+parameters are mapped into RTL hardware.                                                                                                To support LLM operations not limited to attention, the architecture
+                                                    % L Q D U \ / / 0   : 6   [   [                              '    2 6   Z  [  Z P  [ P  Z L Q  J    E            K            Q  P                                                                       '    . 9 6   Z P  [ P  Z L Q  J    G  R               Q  P          
+                                                    6 W H O O D U   : 6   Z   [   [                             '    2 6   Z P  [ P  J   G  R               Q  P                                                                                                     '    . 9 6   Z P  [ P  Z L Q  J    P                G              R            
+                                                                                                                                                                                                                               
+                                                      
+
+                                                                                                                                                                                                                            
+     3 H U I R U P D Q F H   7 R N H Q V  V 
+
+
+
+                                                                                                                                                                                                                               
+                                                                                         .                      .                      .                      .                                                                                                                                   .                                       .                                       .                          %    .
+                                                                              %     ( 5 7     %     / O D P D   %     / O D P D   %     9 L 7     [                                                                                      %                                                   %                   / O D P D 
+                                                                                                                                                                                                                                                                                                                                                                     %
+                                                                                                                                                                                                                                                                                                                                                                                             / O D P D 
+                                                                                                                                                                                                                                                                                                                                                                                                         
+                                                                % ( 5 7                    %                                                                                                                                                           % ( 5 7                                                  % ( 5 7 
+                                                                                                           D   0 + $  % D V H G  3 U H I L O O  6 W D J H                                                                                                                                                              E   0 + $  E D V H G  ' H F R G H  6 W D J H
+                                                                                                                                                                                                                            
+                                                                                                                                                                                                                            
+                                                           
+                                                                                                                                                                                                                             
+
+                                                                                             .                             .                                    .                                      .                                                                                  %    .                                        .                                     .                                  .
+                                                                                 %                         %                            O   %                           O   %                                                                                                                               %                          O   %                            O   %  
+                                                                4 Z H Q                           4 Z H Q                            0 L V W U D                          0 L V W U D                                                             4 Z H Q                                                     4 Z H Q                               0 L V W U D                          0 L V W U D
+                                                                                                           F   * 4 $  E D V H G  3 U H I L O O  6 W D J H                                                                                                                                                              G   * 4 $  E D V H G  ' H F R G H  6 W D J H
+                                                   Figure 7: Performance comparison of Pareto-optimal designs for a variety of LLM benchmarks and token lengths.
+
+is reconfigurable. For FFN layers, the softmax unit is swapped with                                                                                                                                                               7 Experimental Results
+an activation array; for matrix multiply, the score and output matrix
+                                                                                                                                                                                                                                  7.1 Experimental Setup
+multiply units are run in parallel, supporting a larger tiling.
+                                                                                                                                                                                                                                  We evaluate our generator on several common LLM kernels and
+                                                                                                                                                                                                                                  full networks. For benchmarking, we evaluate Bert-Large [6] and
+6                                          Hierarchical Power Modelling                                                                                                                                                           LLama [19], which uses MHA, and Mistral [10] and Qwen3-small [23],
+We now discuss our methodology for fast PPA modelling for our                                                                                                                                                                     which uses GQA. Each model is evaluated in both the prefill and
+designs. Having an accurate early-stage model alongside a gener-                                                                                                                                                                  decode stages for different token lengths.
+ator enables designers to quickly explore the exponential design                                                                                                                                                                     We use Chisel [2] to generate Verilog RTL for LLM accelerators.
+space of designs rapidly and receive early-stage feedback.                                                                                                                                                                        For ASIC generation and implementation, we use Synopsys Design
+   Our early-stage power model is based on primitives. Primitives                                                                                                                                                                 Compiler for synthesis and area estimation under the TSMC 40nm
+are the basic modules of accelerators, which include processing                                                                                                                                                                   technology node, Primetime and PTPX for power and timing anal-
+elements (i.e., adders, multipliers, exponent units), networks (i.e.,                                                                                                                                                             ysis, and VCS for gate simulation. For power modelling analysis,
+crossbars, systolic pipelines, multicasts) and memory (i.e. SRAM                                                                                                                                                                  the results are shown in Fig. 9, and we use the same setup and use
+banks, registers). The total power or area is therefore the sum of all                                                                                                                                                            Scipy for machine learning algorithms.
+primitives. The power model 𝑓 of each primitive is, with 𝑃 being                                                                                                                                                                     As shown in Fig. 7, 8 and Table 1, we conduct a DSE to bench-
+the output power:                                                                                                                                                                                                                 mark and compare the performance and PPA of our FSGen designs
+                                                                                                    𝑃 = 𝑓 (𝑡, ℎ, 𝛼, 𝛽)                                                                                        (7)                 against prior hardware generators. We perform a grid-search over
+                                                                                                                                                                                                                                  the combinations of 3 loop orders, 8 tilings, and 2 compute-value,
+Inputs include the primitive type 𝑡, parameters ℎ, signal toggle 𝛼 and                                                                                                                                                            2 compute-group, and 4 memory-based sparsity mappings as de-
+zero-bit count 𝛽. 𝛼 and 𝛽 are estimated from an early-stage cycle-                                                                                                                                                                scribed in Sec. 3.2, yielding 768 total designs. The baselines Bina-
+accurate architectural simulator by sampling the executed dataflow                                                                                                                                                                ryLLM [4] and Stellar [7] are configured based on dataflow, which
+and counting the signal bit-level toggles and zero-bit counts per                                                                                                                                                                 yield 12 and 20 distinct dataflows, respectively. The DSE’s bench-
+cycle. We explored a wide range of ML models for 𝑓 , including                                                                                                                                                                    marks are over single MHA layers. Each hardware is constrained to
+MLP, SVM, and XGBoost [5], etc. We ultimately adopt XGBoost, a                                                                                                                                                                    INT8 inference, connected to an 8 GB/s off-chip memory, assigned
+gradient tree model for the power model of all primitives, which                                                                                                                                                                  a maximum of 16KB per tensor and has a maximum of 8 TOPs and
+yields the best accuracy and training time during validation. The                                                                                                                                                                 a clock speed of 1GHz.
+benefits of our method include: 1) efficient to generate training data,
+i.e., 30 minutes for training set creation and minutes to train, and 2)                                                                                                                                                                                             
+                                                                                                                                                                                                                                                                          
+
+
+primitive models can combine and generalize well to full designs.                                                                                                                                                                                                                                                                                                      % L Q D U \ / / 0
+                                                                                                                                                                                                                                                                                                                                                                                                             * H Q H U D W R U  ' 6 (  7 L P H
+                                                                                                                                                                                                                                                                                                                                                                       6 W H O O D U
+                                                                                                                                                                                                                                   & R U H  3 R Z H U   : 
+
+
+
+
+                                                                                                                                                                                                                                                                                                                                                                                                            % L Q D U \ / / 0    K R X U V
+                                                                                                                                                                                                                                                                    
+                                                                                                                                                                                                                                                                          
+                                                                                                                                                                                                                                                                                                                                                                       2 X U V                                   6 W H O O D U      K R X U V
+ Design tps ↑ 𝑚𝑚 2 ↓ mW ↓ MHz ↑ Util. ↑                  FoM ↑                                                                                                                                                                                                                                                                                                                                                    2 X U V            K R X U V
+    [4]     1.9    19.3    2120     1000       58%     0.05 (0.3×)                                                                                                                                                                                                                                           % H W W H U                                                                                     * H Q H U D W R U       ' H V L J Q V
+                                                                                                                                                                                                                                                                          
+    [7]     1.8    10.4    1130      565       50%      0.15 (1×)                                                                                                                                                                                                  
+                                                                                                                                                                                                                                                                                                             ' H V L J Q V                                                                                  % L Q D U \ / / 0             
+                                                                                                                                                                                                                                                                                                                                                                                                                 6 W H O O D U            
+    D1      2.3    3.58    374       812      93%       1.7 (11×)
+                                                                                                                                                                                                                                                                                                                                                                                                                  2 X U V                 
+    D2      10     3.60     377      712       71%      7.3 (48×)
+                                                                                                                                                                                                                                                                          
+                                                                                                                                                                                                                                                                   
+    D3      22     4.79     509      823       39%      9.0 (58×)                                                                                                                                                                                                               
+                                                                                                                                                                                                                                                                                      
+                                                                                                                                                                                                                                                                                                                 
+                                                                                                                                                                                                                                                                                                                       
+                                                                                                                                                                                                                                                                                                                                             
+                                                                                                                                                                                                                                                                                                                                                   
+                                                                                                                                                                                                                                                                                                                                                                       
+                                                                                                                                                                                                                                                                                                                                                                             
+                                                                                                                                                                                                                                                                                                                                                                                               
+                                                                                                                                                                                                                                                                                                                                                                                                      
+
+
+    D4      23     7.08     763      811       39%      4.2 (28×)                                                                                                                                                                                                                                                            $ Y H U D J H  & \ F O H V
+Table 1: PPA comparison of different designs. The FoM is                                                                                                                                                                          Figure 8: Design space exploration comparison of hardware
+tokens/s (tps) / power (W) / area (𝑚𝑚 2 ). The tps is an average                                                                                                                                                                  generators. Starred designs are our Pareto-optimal designs,
+of the MHA decode-stage benchmarks from Fig. 7.                                                                                                                                                                                   which are further studied in Fig. 7 and Table 1.
+                                                Sparse Designs                            Dense Designs                                     
+                                                                                                                                                                                                                      
+
+
+
+
+                                                                                                                                                                                    3 R Z H U   : 
+                      100                                               100
+                                    MAPE:61.6%                                        MAPE:45.5%
+
+
+
+
+                                                                                                                         3 H U I 
+                                    R:0.27                                            R:0.55                                                                                                                          
+Estimated Power (W)
+                      10   1                                            10   1                                                                     
+
+                                                                                                                                                          
+
+
+
+
+                                                                                                                                                                                    0 D [  & O N   * + ] 
+                                                                                                                               $ U H D   X P A  
+                      10   2                                            10   2                                                                                                                                      
+                               10   2             10   1          100            10   2            10   1        100
+                      100
+                                        (a) Maestro-like Model          100
+                                                                                      (b) Accelergy-like Model                                                                                                     
+
+
+
+
+                                                                                                                                                                    * B  E  E
+                                                                                                                                                                    * B  E  D
+                                                                                                                                                                   * B  F  F
+                                                                                                                                                                    * B  F  F
+                                                                                                                                                                    * B  E  F
+                                                                                                                                                                   * B  F  F
+                                                                                                                                                                    * B  F  F
+                                                                                                                                                                    * B  E  F
+                                                                                                                                                                   * B  F  F
+                                                                                                                                                                    * B  F  F
+                                                                                                                                                                    * B  G  G
+                                                                                                                                                                    * B  E  F
+                                                                                                                                                                    * B  F  G
+                                                                                                                                                                    * B  G  F
+
+
+
+
+                                                                                                                                                                                                                                * B  E  E
+                                                                                                                                                                                                                                * B  E  D
+                                                                                                                                                                                                                               * B  F  F
+                                                                                                                                                                                                                                * B  F  F
+                                                                                                                                                                                                                                * B  E  F
+                                                                                                                                                                                                                               * B  F  F
+                                                                                                                                                                                                                                * B  F  F
+                                                                                                                                                                                                                                * B  E  F
+                                                                                                                                                                                                                               * B  F  F
+                                                                                                                                                                                                                                * B  F  F
+                                                                                                                                                                                                                                * B  G  G
+                                                                                                                                                                                                                                * B  E  F
+                                                                                                                                                                                                                                * B  F  G
+                                                                                                                                                                                                                                * B  G  F
+                                    MAPE:56.2%                                        MAPE:12.8%
+                                    R:0.67                                            R:0.97
+                      10   1                                            10   1
+                                                                                                                       Figure 10: Comparison of sparse networks for attention. The
+                                                                                                                       design space corresponds to the structures in Fig. 5.
+                      10   2                                            10   2
+                               10   2             10   1          100            10   2            10   1        100
+                                            (c) Top-Level                                       (d) Ours
+                                                           Golden Power (W)                                            7.4                                      Early-Stage Power Modelling Results
+ Figure 9: Comparison of early-stage power modelling against                                                           Fig. 9 shows our early-stage power models and comparison against
+ baselines Maestro [11], Accelergy [21], and a top-level ML                                                            Maestro [11], Accelergy [21], and a top-level version of our power
+ regressor. Our models are at the primitive-level.                                                                     model. Our model is based on primitives, which are trained by
+                                                                                                                       varying the primitive type and port data and collecting golden post-
+ 7.2                       Generated Design Performance Results
+                                                                                                                       synthesis power labels. Each primitive has around 256 training
+ Fig. 7 compares the performance of optimized designs. FSGen’s                                                         data points, requires around 30 minutes for data collection, and is
+ designs are named by their dataflow and sparse mappings. For                                                          trained in seconds. For validation, we use FSGen to generate around
+ example, design 𝐷1 is output-stationary (OS) with balanced tiling                                                     20 dense and 200 sparse designs by varying the dataflows, sparsity
+ over 𝑏, 𝑛, ℎ, 𝑚 and supports data sparsity Φ𝑥 , 𝑤, memory sparsity                                                    set and tilings. Our power models achieve 12.8% error and 𝑅 = 0.97,
+ Φ𝑚𝑥,𝑚𝑤 , blocked attention sparsity Φ𝑔 , and window attention Φ𝑤𝑖𝑛 .                                                  which are better calibrated compared to prior art. Prior art can not
+     Our designs are faster than designs from prior generators [4,                                                     capture power accurately because they lack 1) detailed toggling
+ 7], because we support larger design spaces and fused operator                                                        features, and 2) accurate models for high-energy and data-sensitive
+ dataflows, which greatly reduce memory accesses. For the pre-                                                         components, such as sparse networks.
+ fill stage, our designs achieve up to 120k token/s (tps). Generally,
+ larger LLMs, longer sequence lengths reduce performance due to
+ quadratically increasing computation. GQA-based networks have                                                         7.5                                      Sparsity Set Design Space Tradeoffs
+ even higher performance due to the reduced KV cache.                                                                  To better understand the sparse networks supported by FSGen, we
+     For the decode stage on MHA benchmarks, our designs achieve                                                       generate a variety of 8×8 arrays for attention with 𝑄 = {(𝑥 ==
+ up to 110 tps. GQA greatly reduce the kV cache by sharing heads,                                                      0), (𝑤 == 0)}. Referring to Fig. 10, a design with name 2𝐺_2𝑏1𝑎
+ thereby greatly boosting the decode performance. Some designs                                                         means it has group 𝑔 = 2 and 𝑥, 𝑤 networks that are 2𝑏 and 1𝑎,
+ are worse in decode because of lowered utilization especially over                                                    respectively. The PPA varies greatly. Unicast networks (1b) have
+                                  ®
+ the input token length iterator 𝑛.                                                                                    the highest performance but higher delays and power due to large
+     Table 1 shows each design’s detailed PPA metrics. Our designs                                                     crossbars. Multicast networks (2b) save power and area by broad-
+ have better overall PPA as highlighted by the figure of merit (FoM),                                                  casting, but have reduced performance due to under-utilization,
+ which is 58× higher than prior art. Our design’s performance, area,                                                   especially for low-batch inferences. Grouped networks (1c) improve
+ power, and utilization are more optimal. The maximum clock is                                                         max clock but trade off performance due to network imbalance. A
+ slightly higher for prior works because of hardware simplicity. De-                                                   mixture of networks, such as 2𝑏1𝑎, yields a good overall PPA.
+ sign D1 achieves similar performance as prior works but consumes
+ less power and has better utilization due to the better sparsity sup-                                                 8                                  Conclusion
+ port. Design D2 has more balanced tilings, at the cost of slightly
+ larger networks, resulting in lower clock frequency but improved                                                      In this paper, we propose FSGen, an AI chip generator and early-
+ performance. Designs D3 and D4 use larger PE arrays, resulting                                                        stage estimator for LLM applications. Our framework explores
+ in improved performance but at the cost of energy and area. We                                                        the vast space of sparse and fused-operator dataflows for LLM
+ observe that the sparse mappings Φ𝑔 , Φ𝑤𝑖𝑛 greatly contribute to                                                      applications. Using our early-stage PPA ML-based models, we find
+ improving our model’s FoM compared with prior works, which                                                            optimal designs better than prior generators. We identified several
+ have limited support for different types of sparsity.                                                                 designs and synthesized them into ASIC designs. We find that
+                                                                                                                       our reconfigurable design, coupled with sparse networks, balanced
+ 7.3                       Design Space Exploration Results                                                            tilings and sparse sets focusing on compute-group and memory-
+                                                                                                                       based sparsity, greatly helps in all stages of LLM acceleration.
+ As shown in Fig. 8, our generator yields a more optimal design
+ space and better Pareto-optimal curve, due to our larger space of
+ sparsity and dataflow support. At a 700mW constraint, our designs                                                     Acknowledgments
+ have 10× better performance, and at the same cycle count of 8×107                                                     This work is supported by Hong Kong Research Grants Council
+ cycles, our designs have 1.4× better power. Because BinaryLLM                                                         (RGC) CRF-YCRG C6003-24Y, National Natural Science Foundation
+ designs are not sparse, the designs have higher latency. Stellar                                                      of China (NSFC) 62304192. It was partially conducted by ACCESS
+ designs support only compute and memory value sparsity and is                                                         – AI Chip Center for Emerging Smart Systems, supported by the
+ not comprehensive. The DSE runtime and space are also better than                                                     InnoHK initiative of the Innovation and Technology Commission
+ prior methods due to our early-stage model.                                                                           of the Hong Kong Special Administrative Region Government.
+References                                                                                    for Computing Machinery.
+ [1] Manoj Alwani, Han Chen, Michael Ferdman, and Peter Milder. 2016. Fused-layer        [16] Jay Shah, Ganesh Bikshandi, Ying Zhang, Vijay Thakkar, Pradeep Ramani, and Tri
+     CNN accelerators. In 2016 49th Annual IEEE/ACM International Symposium on                Dao. 2024. FlashAttention-3: Fast and Accurate Attention with Asynchrony and
+     Microarchitecture (MICRO).                                                               Low-precision. In Advances in Neural Information Processing Systems, A. Glober-
+ [2] Jonathan Bachrach, Huy Vo, Brian Richards, Yunsup Lee, Andrew Waterman, Ri-              son, L. Mackey, D. Belgrave, A. Fan, U. Paquet, J. Tomczak, and C. Zhang (Eds.),
+     mas Avižienis, John Wawrzynek, and Krste Asanović. 2012. Chisel: Constructing            Vol. 37. Curran Associates, Inc., 68658–68685. doi:10.52202/079017-2193
+     hardware in a Scala embedded language. In DAC Design Automation Conference          [17] Yakun Sophia Shao, Brandon Reagen, and et Al. 2014. Aladdin: A pre-RTL, power-
+     2012. 1212–1221. doi:10.1145/2228360.2228584                                             performance accelerator simulator enabling large design space exploration of
+ [3] Iz Beltagy, Matthew E. Peters, and Arman Cohan. 2020. Longformer: The Long-              customized architectures. In ISCA.
+     Document Transformer. arXiv:2004.05150                                              [18] Jacob R. Stevens, Rangharajan Venkatesan, et al. 2021. Softermax: Hard-
+ [4] Lvcheng Chen, Ying Wu, et al. 2024. An Agile Framework for Efficient LLM                 ware/Software Co-Design of an Efficient Softmax for Transformers. In 2021 58th
+     Accelerator Development and Model Inference. In ICCAD.                                   ACM/IEEE Design Automation Conference (DAC). 469–474. doi:10.1109/DAC18074.
+ [5] Tianqi Chen and Carlos Guestrin. 2016. Xgboost: A scalable tree boosting system.         2021.9586134
+     In Proceedings of the 22nd acm sigkdd international conference on knowledge         [19] Hugo Touvron, Thibaut Lavril, et al. 2023. LLaMA: Open and Efficient Foundation
+     discovery and data mining. 785–794.                                                      Language Models. arXiv:2302.13971 [cs.CL]
+ [6] Jacob Devlin, Ming-Wei Chang, Kenton Lee, and Kristina Toutanova. 2019. BERT:       [20] Hanrui Wang, Zhekai Zhang, and Song Han. 2021. SpAtten: Efficient Sparse
+     Pre-training of Deep Bidirectional Transformers for Language Understanding.              Attention Architecture with Cascade Token and Head Pruning. In HPCA.
+     arXiv preprint arXiv:1810.04805 (2019).                                             [21] Yannan Nellie Wu, Joel S. Emer, and Vivienne Sze. 2019. Accelergy: An
+ [7] Hasan Nazim Genc, Hansung Kim, et al. 2024. Stellar: An Automated Design                 Architecture-Level Energy Estimation Methodology for Accelerator Designs.
+     Framework for Dense and Sparse Spatial Accelerators. In MICRO. 409–422. doi:10.          In 2019 IEEE/ACM International Conference on Computer-Aided Design (ICCAD).
+     1109/MICRO61859.2024.00038                                                          [22] Yannan Nellie Wu, Po-An Tsai, Angshuman Parashar, Vivienne Sze, and Joel S
+ [8] Tae Jun Ham, Sung Jun Jung, et al. 2020. A3 : Accelerating Attention Mechanisms          Emer. 2022. Sparseloop: An analytical approach to sparse tensor accelerator
+     in Neural Networks with Approximation. arXiv:2002.10941 [cs.DC]                          modeling. In 2022 55th IEEE/ACM International Symposium on Microarchitecture
+ [9] Liancheng Jia, Zizhang Luo, et al. 2021. TensorLib: A Spatial Accelerator Genera-        (MICRO). IEEE, 1377–1395.
+     tion Framework for Tensor Algebra. In DAC. 865–870.                                 [23] An Yang, Anfeng Li, et al. 2025. Qwen3 Technical Report. arXiv:2505.09388
+[10] Armand Joulin et al. 2023. Mistral: Open-weight Mixture of Experts for Efficient    [24] Zhongkai Yu, Shengwen Liang, Tianyun Ma, Yunke Cai, Ziyuan Nan, Di Huang,
+     Language Modeling. https://mistral.ai. Accessed: 2025-11-16.                             Xinkai Song, Yifan Hao, Jie Zhang, Tian Zhi, Yongwei Zhao, Zidong Du, Xing
+[11] Hyoukjun Kwon and et Al. 2019. Understanding Reuse, Performance, and Hard-               Hu, Qi Guo, and Tianshi Chen. 2024. Cambricon-LLM: A Chiplet-Based Hybrid
+     ware Cost of DNN Dataflow: A Data-Centric Approach. In MICRO.                            Architecture for On-Device Inference of 70B LLM. arXiv:2409.15654 [cs.AR]
+[12] Bingbing Li, Santosh Pandey, et al. 2020. FTRANS: energy-efficient acceleration          https://arxiv.org/abs/2409.15654
+     of transformers using FPGA. In ISLPED. ACM.                                         [25] Hengrui Zhang, August Ning, Rohan Baskar Prabhakar, and David Wentzlaff.
+[13] Liqiang Lu, Naiqing Guan, et al. 2021. TENET: A Framework for Modeling Tensor            2025. LLMCompass: Enabling Efficient Hardware Design for Large Language
+     Dataflow Based on Relation-centric Notation. In ISCA.                                    Model Inference. In Proceedings of the 51st Annual International Symposium on
+[14] Liqiang Lu, Zizhang Luo, et al. 2024. Rubick: A Unified Infrastructure for Ana-          Computer Architecture (ISCA ’24). 1080–1096.
+     lyzing, Exploring, and Implementing Spatial Architectures via Dataflow Decom-       [26] Jintao Zhang, Chendong Xiang, Haofeng Huang, Jia Wei, Haocheng Xi, Jun Zhu,
+     position. TCAD (2024).                                                                   and Jianfei Chen. 2025. Spargeattn: Accurate sparse attention accelerating any
+[15] Le Qin, Junwei Cui, Weilin Cai, and Jiayi Huang. 2025. Chimera: Communication            model inference. In International Conference on Machine Learning (ICML).
+     Fusion for Hybrid Parallelism in Large Language Models. In ISCA. Association
+

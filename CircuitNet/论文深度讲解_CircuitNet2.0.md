@@ -10,6 +10,10 @@
 
 ---
 
+![CircuitNet 2.0 原论文 Figure 2：数据设计范围、flow、特征与标签](./原论文图_Figure2_CircuitNet2概览.png)
+
+> 原论文 Figure 2。左侧对比 CircuitNet 与 2.0 的设计/工艺/任务范围；右侧明确特征来自哪些 flow stage、标签落在哪些任务。
+
 ## 1. 一句话定位
 
 **CircuitNet 2.0 是 CircuitNet 1.0 的全面升级版——它把数据集从 28nm planar CMOS CPU-only 扩展到 14nm FinFET 多架构（CPU+GPU+AI Chip），样本量超过 10,000 个完整商业 EDA flow 产出，任务从 routability/IR-drop 扩展到 routability+DRV+IR-drop+timing 四类预测，并首次系统性地研究了跨设计泛化（cross-design generalization）、类别不平衡（class imbalance）和跨工艺迁移（cross-technology transfer）三个 realistic EDA 场景下的 ML 挑战。与 1.0 的「建立一个可用的公开数据集」不同，2.0 的核心问题是：在一个 non-i.i.d. 的真实设计空间中，ML 模型到底能泛化多远？**

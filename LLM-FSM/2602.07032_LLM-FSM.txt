@@ -1,0 +1,608 @@
+                                               LLM-FSM: Scaling Large Language Models for Finite-State
+                                                        Reasoning in RTL Code Generation
+                                                   Yuheng Wu                         Berk Gokmen                      Zhouhua Xie                          Peijing Li
+                                              Stanford University                  Stanford University             Stanford University                 Stanford University
+                                               Stanford, CA, USA                   Stanford, CA, USA               Stanford, CA, USA                   Stanford, CA, USA
+                                            yuhengwu@stanford.edu                bgokmen@stanford.edu             xzh015@stanford.edu                  peli@stanford.edu
+
+                                                                 Caroline Trippel                     Priyanka Raina                  Thierry Tambe
+                                                                 Stanford University                 Stanford University             Stanford University
+                                                                  Stanford, CA, USA                  Stanford, CA, USA                Stanford, CA, USA
+                                                                trippel@stanford.edu                praina@stanford.edu             ttambe@stanford.edu
+arXiv:2602.07032v1 [cs.AI] 3 Feb 2026
+
+
+
+
+                                        Abstract                                                                    In evaluating LLMs’ ability to generate RTL, an important com-
+                                        Finite-state reasoning, the ability to understand and implement          ponent is their finite-state reasoning capability, which refers to
+                                        state-dependent behavior, is central to hardware design. In this         the ability to understand and implement state-dependent behav-
+                                        paper, we present LLM-FSM, a benchmark that evaluates how                ior. This capability underlies a wide range of hardware workflows,
+                                        well large language models (LLMs) can recover finite-state ma-           including controllers, protocols, and multi-cycle sequencing logic.
+                                        chine (FSM) behavior from natural-language specifications and            However, there is no benchmark designed specifically to evalu-
+                                        translate it into correct register transfer-level (RTL) implementa-      ate LLMs on finite-state reasoning. Existing specification-to-RTL
+                                        tions. Unlike prior specification-to-RTL benchmarks that rely on         datasets [16, 19, 20, 26–28] contain only a small number of such
+                                        manually constructed examples, LLM-FSM is built through a fully          tasks, and each example requires domain experts to manually write
+                                        automated pipeline. LLM-FSM first constructs FSM with config-            the specification, reference RTL, and testbench, making them dif-
+                                        urable state counts and constrained transition structures. It then       ficult to scale. Therefore, our research question is: How can we
+                                        prompts LLMs to express each FSM in a structured YAML format             automatically create a large and scalable NL specification-to-RTL
+                                        with an application context, and to further convert that YAML into       benchmark that evaluates LLMs on finite-state reasoning?
+                                        a natural-language (NL) specification. From the same YAML, our              In this paper, we present LLM-FSM, a large-scale NL specification-
+                                        pipeline synthesizes the reference RTL and testbench in a correct-       to-RTL benchmark designed to evaluate finite-state reasoning in
+                                        by-construction manner. All 1,000 problems are verified using LLM-       LLMs. Unlike existing benchmarks that rely on manual construction,
+                                        based and SAT-solver-based checks, with human review on a subset.        our approach fully automates the dataset curation process. The
+                                        Our experiments show that even the strongest LLMs exhibit sharply        resulting benchmark is both scalable and controllable, enabling
+                                        declining accuracy as FSM complexity increases. We further demon-        new problems to be generated at configurable levels of finite-state
+                                        strate that training-time scaling via supervised fine-tuning (SFT)       machine (FSM) complexity. All reference RTL implementations
+                                        generalizes effectively to out-of-distribution (OOD) tasks, while        and testbenches are produced in a correct-by-construction manner.
+                                        increasing test-time compute improves reasoning reliability. Finally,    The dataset contains problems spanning diverse and realistic finite-
+                                        LLM-FSM remains extensible by allowing its FSM complexity to             state reasoning scenarios, providing a challenging and extensible
+                                        scale with future model capabilities.                                    benchmark for evaluating LLM-based RTL generation.
+                                                                                                                    As illustrated in Figure 1, the data curation process begins by
+                                        1   Introduction                                                         sampling an abstract FSM graph based solely on the specified
+                                        Large language models (LLMs) have demonstrated strong reason-            number of states and a set of structural constraints. These con-
+                                        ing capabilities in tasks such as math problem solving and code          straints ensure that all states are reachable from reset, transitions
+                                        generation [13]. Recently, there has been growing interest in ap-        form a connected directed graph, and the out-degree and back-edge
+                                        plying LLMs to assist electronic design automation (EDA) tasks           probabilities lie within prescribed bounds. This graph encodes only
+                                        [9, 37]. A representative example is register transfer-level (RTL)       the topology of the machine and carries no application-level mean-
+                                        code generation, where a model receives a natural-language (NL)          ing. An LLM then interprets this abstract graph and generates an
+                                        design specification and generates the corresponding implementa-         application context consistent with its transition structure, assign-
+                                        tion [16, 19, 20, 26]. NL is the default interface in LLM-based design   ing semantic roles to each state and defining the inputs, outputs,
+                                        workflows, since users describe intended behavior in NL rather than      and conditions associated with each transition. This FSM descrip-
+                                        formal specification formats. To improve the performance of LLMs         tion is stored in a structured FSM YAML format. We check that
+                                        on such NL specification-to-RTL tasks, researchers have explored         the FSM YAML representation is isomorphic to the original abstract
+                                        techniques such as supervised fine-tuning (SFT) [17], reinforcement      graph and discard any samples that fail this check. Using the fsm2sv
+                                        learning (RL) [43], and multi-agent collaboration [52]. All these ap-    [3] tool, we translate the full FSM YAML into a SystemVerilog im-
+                                        proaches can be viewed through the lens of scaling, which broadly        plementation. We additionally design a generator that constructs
+                                        refers to allocating more computation, during training or inference,     a testbench by systematically traversing the transitions encoded
+                                        to enhance a model’s RTL reasoning performance.
+          Sample Abstract FSM Graph                                                    Semantic FSM YAML                                    Isomorphism Check
+                   Phase 1                  Phase 2                                                                                               1   2       Original
+                                                                           A Quad-SPI (QSPI) burst-read controller...
+    RST                                                                                                                                                      abs graph
+          0    1       2       3        4      5      6                       CHECK (addr_ready) SET <busy=1'b1>                                  4   3
+                                                                                                                                                               1   3
+                                                   Exit LLM
+              Entry                                                             State 1 (input) State 2 <output>                               Graph by
+                                                                                 Define states and transitions                                FSM YAML         4   2
+          Sampling_FSM(phase=2, state=7)
+                                                                                       Reconstructed
+                                                                                                                        LLM                   NL Specification
+       : Final                     SV                     SV                             FSM YAML
+     Artifacts             Testbench           Reference RTL             fsm2sv        transitions:                   Requirements: once the address becomes
+                                                                                        - CHECK_ADDR:
+ Equivalence                                                                                                          ready, the controller asserts busy = 1 and
+                                                          SV                             - (addr_ready), SET
+   Check
+                           SAT Solver         Reconstructed                              - <busy = 1'b1>       LLM    performs the required setup...
+
+
+Figure 1: Overview of the LLM-FSM data curation pipeline. The process begins by constructing an abstract FSM graph, followed
+by LLM-based specification generation, automatic RTL and testbench synthesis, and isomorphism/equivalence check.
+
+               Specification → RTL                                       Specification → YAML → RTL                             Specification → SystemC
+                                                      Gen                               FSM YAML           Waveform
+                                                               NL Spec
+
+
+
+
+                                                                                                                           NL Spec
+NL Spec
+
+
+
+
+                                 SV
+                                                                                                            Matching                                           Questa
+                           Gen RTL                                                 fsm2sv                                                         Generate
+                                                      Ref                                                  Gen    Ref                                          Co-Sim
+                                                                                                                                                  SystemC
+                           Testbench
+                                              Waveform                    LLM under             SV                                   LLM under                 Waveform
+          LLM under                                                                       Gen RTL
+                                                                                                          Testbench                               Testbench
+          Evaluation                          Matching                    Evaluation                                                 Evaluation                Matching
+
+
+Figure 2: Overview of the LLM-FSM evaluation pipeline. An NL specification is processed through three tool-chain settings:
+Specification→RTL, Specification→YAML→RTL, and Specification→SystemC. Each model prediction is executed under the
+same reference testbench, and correctness is determined by cycle-by-cycle output matching against the reference RTL.
+
+in the FSM YAML. Together, these steps yield the reference RTL                                that both training-time and test-time scaling yield consistent per-
+implementation and its corresponding testbench.                                               formance improvements; specifically, SFT on our data boosts model
+   In the next stage, we use an LLM to translate the FSM YAML into                            generalization across both in-distribution (ID) and out-of-distribution
+an NL specification that describes the behavior of the machine.                               (OOD) tasks. In summary, our work makes the following contribu-
+Given the state mappings contained in the YAML, the LLM is then                               tions:
+asked to reconstruct the FSM by converting the specification back
+                                                                                                    • An automatic pipeline that synthesizes scalable RTL bench-
+into YAML format. Using the fsm2sv tool once again, we generate
+                                                                                                      marks, verified through a SAT solver, and designed to evolve
+SystemVerilog code from both the reconstructed FSM and the
+                                                                                                      jointly with advances in LLM capabilities;
+original FSM. The two designs are then passed to Yosys [48] for
+                                                                                                    • A rigorous evaluation across three tool-chain pipelines, demon-
+SAT-solver-based equivalence checking to determine whether the
+                                                                                                      strating that existing models struggle on LLM-FSM and un-
+specification preserves the behavior of the original FSM. Specifi-
+                                                                                                      derscoring the benchmark’s challenging nature;
+cations that fail the equivalence check are discarded, and a subset
+                                                                                                    • An analysis of scaling dynamics, demonstrating that training-
+of the passing specifications undergoes human review to verify
+                                                                                                      time scaling via SFT generalizes effectively to OOD tasks,
+narrative clarity and hardware plausibility of the NL description.
+                                                                                                      while parallel test-time sampling outperforms serial decod-
+   Our curated LLM-FSM dataset contains 1,000 problems, grouped
+                                                                                                      ing for finite-state reasoning.
+into three difficulty tiers (easy, medium, and hard) based on state
+number and edge complexity. As shown in Figure 2, we evaluate
+models under three pipelines: (1) Specification→RTL, which tests                              2     Related Work
+end-to-end Verilog generation; (2) Specification→YAML→RTL,                                    In this section, we review related work in three areas: the appli-
+where the model constructs the FSM in a YAML format and RTL is                                cation of LLMs to RTL code generation, existing benchmarks for
+generated using fsm2sv; and (3) Specification→SystemC, where                                  evaluating RTL code generation tasks, and recent advances in scal-
+the model produces SystemC for validation through SystemC-Verilog                             ing LLMs to enhance reasoning capabilities.
+co-simulation (Co-Sim). Across these settings, we evaluate a wide
+range of frontier models and find that even the most advanced                                 2.1      LLMs for RTL Code Generation
+LLMs struggle on the hard tier of LLM-FSM.
+   Our results show that LLM-FSM exposes clear limitations of                                 Researchers have explored using LLMs for hardware code genera-
+current LLMs in finite-state reasoning and offers a challenging                               tion since the rise of LLMs [9, 37]. However, due to the scarcity of
+benchmark for evaluating future models. We further demonstrate                                hardware description language (HDL) data compared to high-level
+                                                                                              languages such as Python or C++ [36], pretrained models often
+                                                                                              perform poorly on hardware-related tasks [18]. To address this
+Table 1: Comparison of RTL code generation benchmarks.                                   achieved through RL [13] or by SFT on reasoning traces distilled
+The five dimensions are: (1) Dataset Size: the number of test                            from stronger teacher models [14]. These approaches encourage
+instances included in the benchmark; (2) Automated Genera-                               the model to generate longer and more coherent reasoning chains,
+tion: the dataset is automatically constructed and scalable; (3)                         resulting in improved performance on complex reasoning tasks.
+Difficulty Control: problem difficulty can be adjusted; (4) Re-                             At the inference stage, scaling is commonly referred to as test-
+alistic Specification: tasks are described in NL specifications;                         time scaling (TTS). It can be realized by encouraging deeper and
+and (5) Automated Verification: testbenches are automati-                                more deliberate reasoning within a single inference path [23, 45].
+cally generated for validation.                                                          Alternatively, multi-trace TTS [7, 33, 46, 47] samples multiple can-
+                                                                                         didate completions in parallel and selects the best one using either
+Benchmark
+                      Dataset   Automated    Difficulty     Realistic     Automated      verifier-based evaluation [40] or voting-based aggregation [41, 42].
+                       Size     Generation    Control     Specification   Verification
+                                                                                         Recent studies further integrate search algorithms [6, 50] that inter-
+RTLLM v1 [20]           29          ✗            ✗             ✓               ✗
+RTLLM v2 [19]           50          ✗            ✗             ✓               ✗
+                                                                                         leave generation and selection in a step-by-step manner, refining
+VerilogEval v1 [16]     156         ✗            ✗             ✓               ✗         the output through iterative exploration and verification.
+VerilogEval v2 [26]     156         ✗            ✗             ✓               ✗
+ArchXBench [28]         51          ✗            ✓             ✓               ✗
+CVDP [27]               783         ✗            ✓             ✓               ✗         3     Methods
+LLM-FSM (Ours)         1000         ✓            ✓             ✓               ✓
+                                                                                         In this section, we describe how LLM-FSM is constructed and how
+                                                                                         models are evaluated on it. We first synthesize abstract FSM topolo-
+limitation, recent studies have focused on SFT of LLMs on domain-                        gies (Section 3.1), enrich them with LLM-generated semantics (Sec-
+specific corpora to better adapt them for RTL design and synthesis                       tion 3.2), and compile them into RTL and testbenches (Section 3.3),
+[1, 8, 11, 12, 17, 18, 25, 38, 44]. Beyond SFT, some works further                       validating consistency through SAT-based equivalence (Section 3.4).
+employ RL-based post-training [13, 39, 43] to enhance code correct-                      We then present dataset statistics, an analysis of alignment with real-
+ness. At the inference stage, many approaches design workflows                           world applications, human validation, and the evaluation pipelines
+incorporate execution feedback [35] and leverage multi-agent col-                        used to assess model performance (Sections 3.5–3.8).
+laboration [24, 51, 52] to further enhance the quality and reliability
+of generated RTL code.                                                                   3.1    Abstract FSM Graph Construction
+   Beyond direct RTL code generation, LLMs have also been ex-
+                                                                                            Phase-based abstract graph structure. We represent each FSM
+plored for higher-level hardware design workflows [31]. Some ap-
+                                                                                         using a two-level structure organized into phases. A phase corre-
+proaches first generate high-level languages such as C or Python,
+                                                                                         sponds to a coherent stage of operation, such as initialization, data
+which are then translated into domain-specific representations [4,
+                                                                                         transfer, or error handling. Each phase is a subgraph with a single
+15]. In addition, LLMs are increasingly applied to other stages of the
+                                                                                         entry and exit, and all internal states lie on paths between them.
+hardware design flow, including testbench generation [5, 21, 29, 30],
+                                                                                         Phase transitions are modeled by directed edges from the exit of
+formal specification synthesis [34, 49], and temporal logic specifi-
+                                                                                         one phase to the entry of another, allowing the abstract graph to
+cation generation [10, 22].
+                                                                                         capture high-level control flow.
+2.2     RTL Code Generation Benchmarks
+                                                                                            Topology generation algorithm. For each phase, we generate a
+As shown in Table 1, several benchmarks have been developed                              minimal chain from entry to exit to ensure reachability, then add
+to evaluate LLM performance on RTL code generation. Among                                forward branches, back edges, and self-loops under user-controlled
+them, the two most widely used are RTLLM [19, 20] and Verilo-                            probabilities while capping the out degree. We add a reset block and
+gEval [16, 26]. RTLLM contains 50 problems, while VerilogEval                            connect phases in a simple cycle to guarantee global reachability.
+includes 156 tasks covering both combinational logic modules and                         This ensures that every sampled abstract FSM is structurally valid.
+FSMs. ArchXBench [28], on the other hand, consists of 51 human-                          Additional inter-phase edges are sampled to create jumps between
+authored high-level RTL design tasks, such as generating FFT and                         phases. This procedure produces an abstract FSM graph whose
+CNN modules. In all these benchmarks, the specifications and corre-                      structure is determined by a small set of topology parameters.
+sponding testbenches are manually written, making them difficult
+to scale to larger datasets. In addition, RTL-Repo [2] provides a                           Example. Figure 3 shows an example with two phases. Each
+fill-in-the-blank style task focusing on completing partial RTL code,                    phase contains an entry–exit chain with additional forward branches,
+and CVDP [27] offers 783 human-written questions covering the                            back edges, and self-loops sampled under the specified probabili-
+broader RTL design pipeline. Although larger in scale, these datasets                    ties, while graph-level edges form a cycle that guarantees global
+are still manually curated and span diverse tasks such as debugging,                     reachability. This two-level organization is intentional: real hard-
+code comprehension, and design analysis, rather than focusing on                         ware controllers typically consist of several semantically coherent
+specification-to-RTL generation.                                                         phases assembled into a larger control graph. Directly sampling
+                                                                                         an unconstrained flat FSM makes it difficult for an LLM to assign
+2.3     Scaling LLMs for Reasoning                                                       meaningful roles to states or to construct realistic hardware scenar-
+Scaling refers to allocating more computation to enhance the rea-                        ios. By generating topology at both the phase level and the graph
+soning capabilities of LLMs. Such scaling can occur both during                          level, we obtain abstract FSMs that are structurally rich yet still
+training and at inference time. At the training stage, scaling can be                    amenable to consistent semantic interpretation.
+       Abstract FSM Graph                         Semantic FSM YAML                                         NL Specification
+             Phase 1            Phase 2           transitions:                       The design implements a Quad-SPI (QSPI) burst-read controller
+RST                                                - POWERUP_SANITY:                 for NOR flash devices. Its behavior must satisfy the following
+  0      1      2      3    4      5       6        - (rd_req), MODE_CHECK           requirements:                                    Background
+      Entry                               Exit      - POWERUP_SANITY
+                                                                                     1. After reset, the controller stays idle until the host asserts a
+       Semantic FSM Graph                          - MODE_CHECK:                     read request (rd_req = 1), at which point it enters the mode-
+                                                    - (addr_ready && need_qe),       validation phase.
+ Phase 1: Command Setup
+                                                  SET_QUAD_MODE                      2. In mode validation, once the address becomes ready
+ POWERUP_SANITY (0) → MODE_CHECK (1) →
+ SET_QUAD_MODE (2) → ISSUE_READ_CMD (3)
+                                                    - (addr_ready && !need_qe),      (addr_ready = 1), the controller asserts session_busy = 1 and
+ Phase 2: Burst Transfer                          ISSUE_READ_CMD                     either performs QE configuration if required (need_qe = 1) or
+ CHECK_WINDOW (4) → BURST_FETCH (5) →               - MODE_CHECK                     proceeds directly to issuing the read command if not (need_qe =
+ DRAIN_AND_DECIDE (6) → loop                        - <session_busy = 1'b1>          0)...                                                  Requirements
+
+
+Figure 3: An example illustrating the generation process. The abstract graph is first sampled topologically, and an LLM then
+assigns semantics, here producing a Quad-SPI burst-read controller for a NOR-flash device.
+
+3.2    Semantic FSM Generation and YAML                                           sequences that covers all states and all transitions of the FSM. Let
+       Construction                                                               the FSM be a directed graph 𝐺 = (𝑉 , 𝐸) with initial state 𝑠 0 . For
+                                                                                  every edge 𝑒 = (𝑢, 𝑣) ∈ 𝐸, the generator performs:
+    LLM-based semantic FSM generation. As shown in Figure 3, given
+an abstract FSM graph from Section 3.1, we use an LLM to turn                      find a path 𝑠 0 { 𝑢,        emit inputs that satisfy the guard of 𝑒.
+this purely structural object into a semantic FSM. The prompt ex-
+poses the phase structure, the exact edge list, and asks the model to             This guarantees that each transition is exercised at least once. The
+choose a realistic hardware scenario, assign descriptive names to                 generator runs in polynomial time in the size of the FSM. It also
+all states, and design input and output signals. The model then pro-              emits additional random stimuli to improve robustness. The result-
+duces an fsm2sv-compatible semantic FSM YAML file that specifies                  ing testbench is a self-contained module that instantiates the DUT,
+reset behavior, input and output declarations, and for each state,                drives the generated input sequences cycle by cycle, and records
+a list of guarded transitions and outputs that follow the provided                waveforms for debugging.
+connectivity. In addition to the YAML, the model also generates a
+short story of the workflow.                                                      3.4    Specification Generation and Formal
+                                                                                         Verification
+    Graph isomorphism verification. As shown in Figure 1, let 𝐺 abs =
+(𝑉 , 𝐸) denote the abstract FSM graph and let 𝐺 yaml = (𝑉ˆ , 𝐸)
+                                                             ˆ be the                NL specification synthesis. As shown in Figure 1, given a topology-
+graph obtained from the transitions in the generated YAML. The                    verified YAML FSM Y, we first ask an LLM to produce an NL
+state mapping produced by the LLM defines a candidate bijection                   specification Σ = (ΣIO, Σreq ). The prompt exposes only the input-
+𝑓 : 𝑉 → 𝑉ˆ , and we require                                                       s/outputs, reset configuration, and transition table, and requires:
+                                                                                  (1) an Inputs and Outputs section (ΣIO ) that lists every signal us-
+               (𝑢, 𝑣) ∈ 𝐸   ⇐⇒         (𝑓 (𝑢), 𝑓 (𝑣)) ∈ 𝐸ˆ                        ing the exact YAML names; and (2) a Requirements section (Σreq )
+                                                                                  that paraphrases each group of transitions into requirements. This
+for all 𝑢, 𝑣 ∈ 𝑉 . Any YAML instance that violates this isomorphism
+                                                                                  defines a forward map 𝐹 : Y → Σ that hides state names but keeps
+condition is discarded, so the retained semantic FSMs add meaning
+                                                                                  the transition semantics.
+while preserving the original topology.
+                                                                                     To check that the specification is semantically complete, we per-
+                                                                                  form a second LLM pass that reconstructs a fsm2sv-compatible
+3.3    Reference RTL and Testbench Generation                                             e from Σ and the state mapping. Invalid or structurally in-
+                                                                                  YAML Y
+   Reference RTL. Given a checked semantic FSM YAML, the refer-                   consistent reconstructions are discarded, leaving only pairs (Y, Y)e
+ence implementation is generated automatically using the fsm2sv                                               𝐹     𝐺
+tool, as shown in Figure 1. Because the YAML format fully specifies               where both directions Y −  →Σ−   →Y  e succeed.
+each state, its outputs, and the ordered conditional transitions, the               SAT-based equivalence checking. For each structurally correct
+translation to synthesizable SystemVerilog is mechanical: every                   pair (Y, Y),
+                                                                                           e we compile both YAML files with fsm2sv to produce
+YAML transition becomes a guarded branch in the always_comb                       two RTL machines with identical I/O interfaces:
+block, and state encodings are assigned in a consistent one-hot or
+counter style. Since the YAML itself has already passed the topology-                       M = (𝑆, 𝑠 0, 𝐼, 𝑂, 𝛿, 𝜆),    M
+                                                                                                                         f = (𝑆,e
+                                                                                                                              e 𝑠 0, 𝐼, 𝑂, 𝛿,
+                                                                                                                                           e 𝜆).
+                                                                                                                                              e
+preserving isomorphism check, the resulting RTL is correct-by-
+construction relative to the input FSM.                                              To check whether the NL specification preserves the behav-
+                                                                                  ior of the original FSM, we use Yosys’s equivalence-checking flow
+   Testbench generation. The fsm2sv package does not include a                    (equiv_make, equiv_simple, equiv_struct, equiv_status). This
+testbench generator, so we extend the tool with a testbench syn-                  constructs a sequential miter between the two RTL designs and
+thesis module. The key requirement is to produce a set of input                   searches for an input sequence under which their outputs diverge.
+Table 2: LLM-FSM dataset statistics. Tasks are grouped into              example in Figure 3 with a standard I2C-Master/Slave Core specifi-
+three difficulty tiers based on total state count. For each tier,        cation [32]:
+we report dataset size, complexity measures, specification
+                                                                               • LLM-FSM Spec: “After reset, the controller stays idle until
+word count, and reference RTL code lines.
+                                                                                 the host asserts a read request (rd_req = 1), at which point
+                                                                                 it enters the mode-validation phase.”
+                             Avg.    Avg.     Avg. Spec.    Avg. Ref.          • Real-World I2C Spec: “In the idle state, the core leaves the
+ Tier      Count   States
+                            Edges   Phases   Word Count    Code Lines
+                                                                                 buses free and will be waiting for command. If there is a
+ Low        334     4–14    11.95    2.71      409.3         154.8               transaction in MODE bit from ’0’ to ’1’, the core will go to
+ Medium     333    14–27    32.17    5.24      780.3         301.8
+ High       333    27–59    65.39    8.83      1265.1        501.3               start, and will act as Master.”
+ Overall    1000    4–59    36.48    5.59       817.8        319.1       Both descriptions utilize a similar narrative structure. Quantita-
+                                                                         tively, the real-world I2C specification, which describes a 7-state
+                                                                         machine, contains 346 words. In our dataset, the subset of 7-state
+    Formally, let the two machines process the same input sequence       FSMs (41 problems) has an average length of 373.1 words. This
+(𝑥 0, . . . , 𝑥𝑇 ). A mismatch at time 𝑡 is recorded as                  consistency is also observed in other protocols. These comparisons
+                                                      Ü                 confirm that our generated specifications closely mirror real-world
+                  𝑑𝑡 = 𝜆(𝑠𝑡 , 𝑥𝑡 ) ≠ 𝜆(e
+                                     e 𝑠𝑡 , 𝑥 𝑡 ) , 𝐷=   𝑑𝑡 .            application standards in terms of verbosity and information density.
+                                                   𝑡 ≤𝑇
+                                                                            FSM Distribution. Regarding the structural distribution of the
+   The solver asks whether some reachable execution can produce          FSMs, we emphasize that LLM-FSM is not merely a static dataset but
+𝐷 = 1. If a counterexample trace is found, the sample is discarded. If   a fully parameterizable generation framework. While the current
+Yosys completes the check without reporting a mismatch, we accept        benchmark utilizes sample-based generation to ensure broad cov-
+the pair as behaviorally equivalent for all executions explored by the   erage, the underlying framework offers flexible control to address
+checker. Only examples that pass this equivalence check are kept.        specific distribution requirements:
+This round-trip filter ensures that the NL specification is consistent
+with the transition semantics encoded in the original YAML FSM.                • Granular Control over Topology: The framework allows
+                                                                                 explicit configuration of state counts, transition densities,
+3.5     Data Curation Dynamics                                                   and structural constraints. This enables the generation of
+                                                                                 FSMs that mirror the specific complexity profiles found in
+Our curated LLM-FSM benchmark contains 1,000 problems, parti-                    target real-world applications.
+tioned into three difficulty tiers based on the number of FSM states.          • Extensibility to Real-World Seeds: The pipeline is de-
+Summary statistics are provided in Table 2.                                      signed to be extensible; it can ingest FSM structures extracted
+   Generation runtime. All semantic FSMs and NL specifications                   from real-world legacy code or specifications and use them
+are generated using gpt-5 through the OpenAI API. The entire                     as seeds to generate diverse, correct-by-construction varia-
+generation stage completes quickly under batch parallelism. The                  tions.
+dominant computational cost lies in verification: running Yosys’s        This flexibility ensures that the tool can adapt to any specific “real-
+equivalence check on a single FSM typically takes ∼ 30 seconds,          life” distribution required, rather than being fixed to a single statis-
+making formal checking the primary bottleneck of the pipeline.           tical pattern.
+   Filtering statistics. Our pipeline applies two filters: an isomor-    3.7     Human Check
+phism check between the abstract graph and the LLM-generated
+YAML, and a equivalence check between the reference and recon-           To further ensure data quality, we perform a manual audit on a
+structed RTL. Out of 1,500 generated candidates, 1,411 (94.1%) pass      subset of examples. Each sampled instance is examined along four
+the isomorphism test, and 1,085 (76.9%) also pass RTL equivalence.       criteria: (1) State Coverage: the specification must describe every
+Equivalence-check pass rates decrease with FSM size (95.7%, 82.1%,       YAML state with no missing or spurious behaviors. (2) Transition
+62.4% across the three tiers), but remain sufficiently high to scale     Coverage: every YAML transition must be reflected in the specifica-
+further by increasing generation budget or adopting hierarchical         tion, with no extra or altered edges. (3) Specification-FSM Alignment:
+generation for larger FSMs. We randomly select 1,000 verified ex-        the narrative must allow an unambiguous mapping from each de-
+amples to form the final LLM-FSM dataset.                                scribed behavior back to the YAML-specified FSM. (4) Hardware
+                                                                         Plausibility: state names, signal names, and contextual descrip-
+3.6     Alignment with Real-World Applications                           tions must form a coherent and realistic hardware scenario. All 20
+                                                                         inspected samples satisfy these criteria, confirming the semantic
+To validate that LLM-FSM reflects the characteristics of realistic       consistency between the specification and the underlying FSM.
+hardware designs, we analyze the distribution of both our NL spec-
+ifications and the underlying FSM structures.                            3.8     Evaluation Pipeline
+   NL Distribution. We demonstrate that the generated specifica-         We evaluate models in three settings. (1) Spec → RTL: the model
+tions align with industrial examples in both descriptive style and       generates SystemVerilog directly from the NL specification, and
+length. Qualitatively, our specifications share the narrative struc-     correctness is determined by cycle-accurate agreement with the ref-
+ture found in real-world datasheets. For instance, we compare the        erence RTL under the same testbench. (2) Spec → YAML → RTL:
+Table 3: Model accuracy (%) across three RTL generation benchmarks: VerilogEval v2 [26], RTLLM v2 [19], and our LLM-FSM
+dataset. For each evaluation pipeline, the best-performing model is shown in bold and the second-best is underlined.
+
+                            Verilog     RT             Spec → RTL                  Spec → YAML → RTL                           Spec → SystemC
+  Model                                                                                                                                                Avg.
+                             Eval      LLM     Easy    Med. Hard        Avg.     Easy Med. Hard Avg.                    Easy     Med. Hard Avg.
+  Llama4-Scout                48.7     36.0     24.0    5.1     0.0      9.7     38.0      4.8      0.3      14.4        0.0      0.0     0.0    0.0    8.0
+  Qwen3-4B                    39.1     30.0     20.7    3.6     0.6      8.3     27.5      3.6      0.6      10.6       39.5     11.7     2.1   17.8   12.2
+  Qwen3-8B                    53.2     38.0     14.1    5.4     2.7      7.4     44.9     12.9      2.1      20.0       61.4     29.7     5.1   32.1   19.8
+  gpt-5-nano                  72.4     54.0     55.4   19.2     4.5     26.4     29.9      5.4      0.6      12.0       58.7     20.4     3.3   27.5   22.0
+  Llama4-Maverick             59.6     50.0     63.2   27.0     6.3     32.2     63.2     24.0      6.6      31.3       35.0     15.0     5.1   18.4   27.3
+  Qwen3-14B                   59.0     42.0     55.4   26.4     9.0     30.3     62.0     23.4      4.8      30.1       63.5     24.6    10.2   32.8   31.1
+  gpt-oss-20B                 46.8     42.0     61.1   34.8    13.5     36.5     45.8     15.6      3.3      21.6       73.4     37.2     9.3   40.0   32.7
+  gpt-oss-120B                53.8     44.0     77.5   45.6    19.8     47.7     48.5     26.7      8.7      28.0       74.6     44.7    16.8   45.4   40.4
+  Qwen3-32B                   64.7     52.0     66.5   37.5    14.4     39.5     77.2     41.1     13.5      44.0       68.9     34.2    12.6   38.6   40.7
+  DeepSeek-R1-0528            72.4     58.0     64.7   41.4    10.8     39.0     68.3     46.5     24.0      46.3       68.0     45.0     4.2   39.1   41.5
+  Gemini-2.5-Flash            60.3     56.0     76.0   55.9    16.5     49.5     86.5     67.0     44.1      65.9       57.8      8.7     0.0   22.2   45.9
+  DeepSeek-V3.1-Terminus      69.9     50.0     80.2   54.7     9.0     48.0     75.4     52.0     24.9      50.8       79.9     46.8     1.8   42.9   47.2
+  Gemini-2.5-Pro              77.6     60.0     77.5   59.8    39.6     59.0     87.4     68.2     55.6      70.4       46.1      7.5     0.0   17.9   49.1
+  grok-4-fast-reasoning       74.4     58.0     75.1   48.6    37.8     53.9     78.1     50.5     40.8      56.5       74.0     52.6    39.9   55.5   55.5
+  gpt-5-mini                  78.2     54.0     88.6   64.6    41.7     65.0     66.8     36.0     21.6      41.5       84.4     60.1    38.7   61.1   55.9
+  Claude-4.5-Haiku            75.0     54.0     84.7   53.2    30.9     56.3     86.5     55.3     33.9      58.6       82.3     54.7    27.9   55.0   56.6
+  gpt-5                       86.2     64.0     93.1   79.6    59.8     77.5     93.7     76.6     65.8      78.7       82.0     73.3    55.0   70.1   75.4
+  Claude-4.5-Sonnet           82.1     64.0     95.5   79.3    70.0     81.6     94.0     83.2     72.1      83.1       93.4     80.8    54.7   76.3   80.3
+  Average                     65.2     50.3     65.2   41.2    21.5     42.6     65.2     38.5     23.5      42.3       63.5     35.9    15.9   38.5   41.1
+
+
+the model first produces an fsm2sv-compatible YAML FSM, which                  Table 4: Correlation between performance on our bench-
+is compiled to RTL and evaluated using the same criterion. (3) Spec            mark and human-written datasets. Pipeline 1: Spec→RTL,
+→ SystemC: the model outputs a SystemC design, which we test                   Pipeline 2: Spec→YAML→RTL, Pipeline 3: Spec→SystemC.
+via SystemC-SystemVerilog co-simulation in Questa; correctness                 We report Pearson (P) and Spearman (S) correlations.
+again requires cycle-by-cycle agreement with the reference RTL.
+                                                                                                 Pipeline 1      Pipeline 2       Pipeline 3    Overall Avg.
+                                                                                Dataset
+                                                                                                  P     S         P     S          P     S       P      S
+4 Evaluation                                                                    VerilogEval      0.82     0.85   0.78     0.78    0.66   0.62   0.83   0.87
+4.1 Experimental Setup                                                          RTLLM            0.85     0.82   0.85     0.85    0.59   0.52   0.84   0.83
+In addition to our LLM-FSM benchmark, we also evaluate on two
+                                                                                  Different evaluation pipelines lead to sharply different outcomes
+human-written RTL datasets: VerilogEval v2 [26] and RTLLM v2 [19].
+                                                                               across models. For example, Gemini-2.5-Pro attains 70.4% on the
+We evaluate a broad set of frontier model families, including gpt-5,
+                                                                               Spec→YAML→RTL task but only 17.9% on the Spec→SystemC
+Claude-4.5, Gemini-2.5, grok-4, Qwen-3, DeepSeek-V3.1/R1, and
+                                                                               task. Across all evaluated models, the SystemC setting shows the
+Llama-4. These models span both proprietary and open-source fam-
+                                                                               lowest average performance, suggesting that LLMs are less familiar
+ilies and represent current state-of-the-art LLM systems across a
+                                                                               with hardware-compatible high-level languages than with RTL. By
+wide range of model sizes. For all models, we set the maximum
+                                                                               contrast, the Spec→RTL and Spec→YAML→RTL pipelines yield
+output token budget to 16,384. Temperature and top-p follow each
+                                                                               similar average accuracies, indicating that modern LLMs are able
+model’s default settings. We report Pass@1 as the primary metric,
+                                                                               to perform finite-state reasoning directly in RTL without explicitly
+counting a sample as correct only if the generated RTL compiles
+                                                                               reconstructing the FSM structure in YAML.
+and passes the reference testbench.
+                                                                               4.3      Analysis
+4.2    Main Results                                                               Scaling trend and difficulty analysis. As shown in Figure 4, within
+                                                                               the same family, models benefit from increasing parameter scale. On
+   LLM-FSM is a challenging benchmark. As shown in Figure 3,
+                                                                               the difficulty axis, accuracy drops sharply as the number of states
+across 18 frontier models and three evaluation pipelines, the overall
+                                                                               and edges increases, with the Spec→SystemC pipeline being the
+average Pass@1 is only 41.1%. Among all evaluated LLMs, Claude-
+                                                                               most sensitive. This confirms that our generation pipeline provides
+4.5-Sonnet achieves the highest score of 80.3%, yet its performance
+                                                                               fine-grained control over task difficulty.
+drops to 65.6% on the hard tier. Because our dataset is generated
+through a fully automated pipeline, increasing the number of states               Correlation with human-written benchmarks. To validate that per-
+or transitions can produce harder instances, allowing LLM-FSM to               formance on LLM-FSM reflects real-world RTL generation ability,
+evolve alongside future model improvements.                                    we compare model accuracy on our dataset with two human-written
+                Scaling Model Size on LLM-FSM                                     Difficulty Analysis                                                     Multi-Trace Test-Time Scaling                          Single-Trace vs Multi-Trace TTS
+                                                                           70                             100                                       100      Qwen3-32B     Qwen3-8B                         50
+                                                                                         Spec RTL                                                                                                                     Baseline result
+
+
+
+
+                                                                                                                               Average pass@k (%)
+                       Llama-4                                                                                                                               gpt-oss-20B   Qwen3-4B
+
+
+
+
+                                                    Average Accuracy (%)
+               40                                                          60            Spec YAML RTL                                                                                                      40        Single-trace TTS (pass@1)
+                       Qwen-3                                                            Spec SystemC     80                                         80      Qwen3-14B
+                                                                                                                                                                                                                      Multi-trace TTS (pass@16)
+
+
+
+
+                                                                                                                                                                                             Accuracy (%)
+                       gpt-oss
+
+
+
+
+                                                                                                               Average Edges
+                                                                           50
+Accuracy (%)
+
+
+
+
+               30                                                                                                                                    60                                                     30
+                                                                           40                             60
+                                                                                                                                                     40                                                     20
+               20                                                          30                             40                                         20                                                     10
+                                                                           20
+               10                                                          10                             20                                          0                                                      0
+                                                                                                                                                          1 2 3 4 5 6 7 8 9 10111213141516                        Qwen3-4B Qwen3-8B Qwen3-14B
+                    22 23 24 25 26 27 28 29                                     7 14 21 28 35 42 49 56                                                        Number of Samples (k)                                             Models
+                      Model Size (B parameters)                                       Total States
+                                                                                                                                 Figure 5: TTS for finite-state reasoning. Left: multi-trace TTS
+ Figure 4: Scaling and difficulty analysis on LLM-FSM. Left:                                                                     pass@k scaling on LLM-FSM. Right: comparison of single-
+ scaling behavior of different model families. Right: accuracy                                                                   trace TTS vs multi-trace TTS at 𝑘 = 16.
+ averaged across all models within each difficulty bin.
+
+ Table 5: Performance comparison of Base vs. SFT models
+                                                                                                                                 the held-out test sets of the Easy and Medium tiers; and (2) OOD:
+ across difficulty tiers. SFT models were trained only on a
+                                                                                                                                 the held-out test set of the Hard tier.
+ subset of Easy/Medium problems, making the Hard tier an
+ OOD test.                                                                                                                         Results and Analysis. The results in Table 5 show consistent
+                                                                                                                                improvement across all difficulty levels. Specifically, for the Qwen3-
+                                 Easy (ID) Medium (ID) Hard (OOD) Overall                                                       4B model, accuracy on the Easy (ID) tier improved from 14.9%
+        Model                    Base SFT Base   SFT   Base SFT Base SFT                                                        (Base) to 31.3% (SFT), and on the Medium (ID) tier from 4.5% to
+        Qwen3-4B                 14.9 31.3   4.5      10.4                         0.0     4.5       6.5 15.4                   10.4%. Most importantly, on the unseen Hard (OOD) tier, the model
+        Qwen3-8B                 13.4 14.9   6.0      16.4                         4.5     7.5       8.0 12.9                   improved from 0.0% to 4.5%, raising the Overall accuracy from 6.5%
+        Qwen3-14B                55.2 85.1   23.9     67.2                         4.5    34.3       27.9 62.2                  to 15.4%. Larger models exhibited even stronger generalization,
+                                                                                                                                with Qwen3-14B improving from 4.5% to 34.3% on the Hard tier.
+                                                                                                                                Furthermore, after fine-tuning on our synthetic data, the Qwen3-4B
+ benchmarks: VerilogEval v2 [26] and RTLLM v2 [19]. As shown
+                                                                                                                                model was able to correctly answer human-authored FSM-related
+ in Table 4, model performance exhibits strong positive correlation
+                                                                                                                                questions in VerilogEval (e.g., Prob100_fsm3comb) that the base
+ across datasets. Interestingly, both VerilogEval v2 and RTLLM v2
+                                                                                                                                model previously failed to solve. This confirms that LLM-FSM serves
+ primarily evaluate the direct Spec→RTL generation path, and we
+                                                                                                                                as an effective training ground for enhancing performance on real-
+ observe that correlations are indeed highest for our Pipeline 1
+                                                                                                                                world, FSM-related hardware tasks.
+ results, further suggesting that LLM-FSM captures the same under-
+ lying reasoning skills required for hand-written RTL benchmarks.
+                                                                                                                                 4.5                      Test-Time Scaling Results
+    Error analysis. We manually analyze a subset of incorrect gener-
+ ations and identify four common failure modes. (1) Syntax errors:                                                              As shown in Figure 5 (left), increasing the number of samples per
+ models occasionally include invalid syntax in generated RTL code                                                               question in our multi-trace TTS setting steadily improves each
+ that fails to compile. (2) Incorrect timing semantics: the implemen-                                                           model’s pass@k on LLM-FSM. However, simply letting models
+ tation violates cycle-level behavior described in the specification,                                                           think before answering (single-trace TTS) is less effective: Figure 5
+ such as transitioning out of a state earlier or later than required. (3)                                                       (right) shows that Qwen3-14B’s pass@1 in thinking mode remains
+ State or transition mistakes: the generated code introduces missing,                                                           well below its own pass@16 under multi-trace TTS, with smaller
+ extra, or reordered edges, resulting in an FSM whose structure dif-                                                            models showing the same gap.
+ fers from the intended one. (4) Formatting errors: tasks involving
+ YAML or SystemC templates often fail because the model does                                                                     5                    Conclusion
+ not precisely follow the required schema, leading to invalid FSM                                                                In this paper, we introduce LLM-FSM, a scalable benchmark for
+ descriptions or modules that cannot be parsed.                                                                                  generating RTL from NL specifications. The dataset explicitly tar-
+                                                                                                                                 gets finite-state reasoning, provides fine-grained difficulty control,
+ 4.4                 Training-Time Scaling Results                                                                               and checks consistency between each specification and its RTL
+    Experimental Setup. To validate the utility of our generated data                                                            implementation through SAT-based verification. Evaluating a wide
+ for unseen tasks, we conducted an SFT experiment. We utilized                                                                   range of LLMs on 1,000 problems, we find that current models still
+ Qwen3-4B, 8B, and 14B as base models and applied QLoRA fine-                                                                    struggle with temporally precise RTL synthesis. Performance on
+ tuning. For Training Data, we used correct thinking traces gener-                                                               LLM-FSM also correlates with results on human-written RTL bench-
+ ated by Claude-4.5-Sonnet. Crucially, we employed an 80/20 split                                                                marks, indicating that it captures real-world design challenges. We
+ across the entire benchmark. For training, we utilized only the                                                                 further demonstrate that training-time scaling via SFT generalizes
+ 80% partitions of the Easy and Medium tiers, while intentionally                                                                effectively to OOD complexity, while multi-trace TTS boosts model
+ discarding the training partition of the Hard tier to test general-                                                             performance at inference time. Overall, LLM-FSM provides a scal-
+ ization capabilities on unseen complexity. We then evaluated the                                                                able foundation for evaluating and advancing finite-state reasoning
+ fine-tuned models on the consistent held-out 20% partitions: (1) ID:                                                            in LLM-based RTL generation.
+References                                                                              [26] Nathaniel Pinckney, Christopher Batten, Mingjie Liu, Haoxing Ren, and Brucek
+ [1] Mohammad Akyash, Kimia Azar, and Hadi Kamali. 2025. RTL++: Graph-enhanced               Khailany. 2025. Revisiting VerilogEval: A Year of Improvements in Large-
+     LLM for RTL Code Generation. ICLAD (2025).                                              Language Models for Hardware Code Generation. TODAES (2025).
+ [2] Ahmed Allam and Mohamed Shalan. 2024. RTL-Repo: A Benchmark for Evaluat-           [27] Nathaniel Pinckney, Chenhui Deng, Chia-Tung Ho, Yun-Da Tsai, Mingjie Liu,
+     ing LLMs on Large-Scale RTL Design Projects. LAD Workshop (2024).                       Wenfei Zhou, Brucek Khailany, and Haoxing Ren. 2025. Comprehensive Verilog
+ [3] Mohamed Bamakhrama. 2021. fsm2sv: SystemVerilog FSM Generator. GitHub                   Design Problems: A Next-Generation Benchmark Dataset for Evaluating Large
+     (2021).                                                                                 Language Models and Agents on RTL Design and Verification. Arxiv (2025).
+ [4] Christopher Batten, Nathaniel Pinckney, Mingjie Liu, Haoxing Ren, and Brucek       [28] Suresh Purini, Siddhant Garg, Mudit Gaur, Sankalp Bhat, Sohan Mupparapu, and
+     Khailany. 2024. PyHDL-Eval: An LLM Evaluation Framework for Hardware                    Arun Ravindran. 2025. ArchXBench: A Complex Digital Systems Benchmark
+     Design Using Python-Embedded DSLs. MLCAD (2024).                                        Suite for LLM Driven RTL Synthesis. MLCAD (2025).
+ [5] Jitendra Bhandari, Johann Knechtel, Ramesh Narayanaswamy, Siddharth Garg,          [29] Ruidi Qiu, Grace Zhang, Rolf Drechsler, Ulf Schlichtmann, and Bing Li. 2025.
+     and Ramesh Karri. 2024. LLM-Aided Testbench Generation and Bug Detection                CorrectBench: Automatic Testbench Generation with Functional Self-Correction
+     for Finite-State Machines. Arxiv (2024).                                                using LLMs for HDL Design. DATE (2025).
+ [6] Zhenni Bi, Kai Han, Chuanjian Liu, Yehui Tang, and Yunhe Wang. 2025. Forest-       [30] Ruidi Qiu, Grace Li Zhang, Rolf Drechsler, Ulf Schlichtmann, and Bing Li. 2024.
+     of-Thought: Scaling Test-Time Compute for Enhancing LLM Reasoning. ICML                 AutoBench: Automatic Testbench Generation and Evaluation Using LLMs for
+     (2025).                                                                                 HDL Design. MLCAD (2024).
+ [7] Bradley Brown, Jordan Juravsky, Ryan Ehrlich, Ronald Clark, Quoc V Le, Christo-    [31] Arun Ravindran, Aditya Patra, Vahid Babaey, and Suresh Purini. 2025. Survey and
+     pher Ré, and Azalia Mirhoseini. 2024. Large Language Monkeys: Scaling Inference         Benchmarking of Large Language Models for RTL Code Generation: Techniques
+     Compute with Repeated Sampling. Arxiv (2024).                                           and Open Challenges. Preprints (2025).
+ [8] Paul E. Calzada, Zahin Ibnat, Tanvir Rahman, Kamal Kandula, Danyu Lu, Su-          [32] TooMuch Semiconductor. 2007. I2C-Master / Slave Core Specification. OpenCores
+     jan Kumar Saha, Farimah Farahmandi, and Mark Tehranipoor. 2025. VerilogDB:              (2007).
+     The Largest, Highest-Quality Dataset with a Preprocessing Framework for LLM-       [33] Charlie Victor Snell, Jaehoon Lee, Kelvin Xu, and Aviral Kumar. 2025. Scaling LLM
+     based RTL Generation. Arxiv (2025).                                                     Test-Time Compute Optimally Can be More Effective than Scaling Parameters
+ [9] Kaiyan Chang, Ying Wang, Haimeng Ren, Mengdi Wang, Shengwen Liang, Yinhe                for Reasoning. ICLR (2025).
+     Han, Huawei Li, and Xiaowei Li. 2023. ChipGPT: How far are we from natural         [34] Chuyue Sun, Christopher Hahn, and Caroline Trippel. 2023. Towards Improving
+     language hardware design. NeurIPS SysML Workshop (2023).                                Verification Productivity with Circuit-Aware Translation of Natural Language to
+[10] Matthias Cosler, Christopher Hahn, Daniel Mendoza, Frederik Schmitt, and                SystemVerilog Assertions. CAV Workshop (2023).
+     Caroline Trippel. 2023. nl2spec: Interactively Translating Unstructured Natural    [35] Kimia Tasnia, Alexander Garcia, Tasnuva Farheen, and Sazadur Rahman. 2025.
+     Language to Temporal Logics with Large Language Models. CAV (2023).                     VeriOpt: PPA-Aware High-Quality Verilog Generation via Multi-Role LLMs. Arxiv
+[11] Fan Cui, Chenyang Yin, Kexing Zhou, Youwei Xiao, Guangyu Sun, Qiang Xu,                 (2025).
+     Qipeng Guo, Yun Liang, Xingcheng Zhang, Demin Song, and Dahua Lin. 2024.           [36] Kimia Tasnia and Sazadur Rahman. 2025. OPL4GPT: An Application Space
+     OriGen: Enhancing RTL Code Generation with Code-to-Code Augmentation and                Exploration of Optimal Programming Language for Hardware Design by LLM.
+     Self-Reflection. ICCAD (2024).                                                          ASP-DAC (2025).
+[12] Chenhui Deng, Yun-Da Tsai, Guan-Ting Liu, Zhongzhi Yu, and Haoxing Ren.            [37] Shailja Thakur, Baleegh Ahmad, Zhenxing Fan, Hammond Pearce, Benjamin Tan,
+     2025. ScaleRTL: Scaling LLMs with Reasoning Data and Test-Time Compute for              Ramesh Karri, Brendan Dolan-Gavitt, and Siddharth Garg. 2023. Benchmarking
+     Accurate RTL Code Generation. MLCAD (2025).                                             Large Language Models for Automated Verilog RTL Code Generation. DATE
+[13] Daya Guo, Dejian Yang, Haowei Zhang, Junxiao Song, Peiyi Wang, Qihao Zhu,               (2023).
+     Runxin Xu, Ruoyu Zhang, Shirong Ma, Xiao Bi, Xiaokang Zhang, Xingkai Yu, Yu        [38] Shailja Thakur, Baleegh Ahmad, Hammond Pearce, Benjamin Tan, Brendan Dolan-
+     Wu, Z. F. Wu, Zhibin Gou, Zhihong Shao, Zhuoshu Li, Ziyi Gao, Aixin Liu, ...,           Gavitt, Ramesh Karri, and Siddharth Garg. 2024. VeriGen: A Large Language
+     and Zhen Zhang. 2025. DeepSeek-R1 incentivizes reasoning in LLMs through                Model for Verilog Code Generation. TODAES (2024).
+     reinforcement learning. Nature (2025).                                             [39] Ning Wang, Bingkun Yao, Jie Zhou, Xi Wang, Zhe Jiang, and Nan Guan. 2025.
+[14] Dacheng Li, Shiyi Cao, Tyler Griggs, Shu Liu, Xiangxi Mo, Eric Tang, Sumanth            Large Language Model for Verilog Generation with Code-Structure-Guided Rein-
+     Hegde, Kourosh Hakhamaneshi, Shishir G Patil, Matei Zaharia, Joseph E Gonzalez,         forcement Learning. ICLAD (2025).
+     and Ion Stoica. 2025. LLMs Can Easily Learn to Reason from Demonstrations          [40] Peiyi Wang, Lei Li, Zhihong Shao, Runxin Xu, Damai Dai, Yifei Li, Deli Chen,
+     Structure, not content, is what matters! Arxiv (2025).                                  Yu Wu, and Zhifang Sui. 2024. Math-Shepherd: Verify and Reinforce LLMs
+[15] Yuchao Liao, Tosiron Adegbija, and Roman Lysecky. 2024. Are LLMs Any Good               Step-by-step without Human Annotations. ACL (2024).
+     for High-Level Synthesis? ICCAD (2024).                                            [41] Weiqin Wang, Yile Wang, and Hui Huang. 2025. Ranked Voting based Self-
+[16] Mingjie Liu, Nathaniel Pinckney, Brucek Khailany, and Haoxing Ren. 2023. Verilo-        Consistency of Large Language Models. ACL Findings (2025).
+     gEval: Evaluating Large Language Models for Verilog Code Generation. ICCAD         [42] Xuezhi Wang, Jason Wei, Dale Schuurmans, Quoc V Le, Ed H Chi, Sharan Narang,
+     (2023).                                                                                 Aakanksha Chowdhery, and Denny Zhou. 2023. Self-Consistency Improves Chain
+[17] Mingjie Liu, Yun-Da Tsai, Wenfei Zhou, and Haoxing Ren. 2025. CraftRTL:                 of Thought Reasoning in Language Models. ICLR (2023).
+     High-quality Synthetic Data Generation for Verilog Code Models with Correct-       [43] Yiting Wang, Guoheng Sun, Wanghao Ye, Gang Qu, and Ang Li. 2025. VeriRea-
+     by-Construction Non-Textual Representations and Targeted Code Repair. ICLR              son: Reinforcement Learning with Testbench Feedback for Reasoning-Enhanced
+     (2025).                                                                                 Verilog Generation. Arxiv (2025).
+[18] Shang Liu, Wenji Fang, Yao Lu, Qijun Zhang, Hongce Zhang, and Zhiyao Xie.          [44] Anjiang Wei, Huanmi Tan, Tarun Suresh, Daniel Mendoza, Thiago S. F. X. Teixeira,
+     2024. RTLCoder: Outperforming GPT-3.5 in Design RTL Generation with Our                 Ke Wang, Caroline Trippel, and Alex Aiken. 2025. VeriCoder: Enhancing LLM-
+     Open-Source Dataset and Lightweight Solution. LAD Workshop (2024).                      Based RTL Code Generation through Functional Correctness Validation. NeurIPS
+[19] Shang Liu, Yao Lu, Wenji Fang, Mengming Li, and Zhiyao Xie. 2024. OpenLLM-              DL4C Workshop (2025).
+     RTL: Open Dataset and Benchmark for LLM-Aided Design RTL Generation.               [45] Jason Wei, Xuezhi Wang, Dale Schuurmans, Maarten Bosma, Fei Xia, Ed Chi,
+     ICCAD (2024).                                                                           Quoc V Le, Denny Zhou, et al. 2022. Chain-of-thought prompting elicits reasoning
+[20] Yao Lu, Shang Liu, Qijun Zhang, and Zhiyao Xie. 2024. RTLLM: An Open-Source             in large language models. NeurIPS (2022).
+     Benchmark for Design RTL Generation with Large Language Model. ASP-DAC             [46] Yuheng Wu, Azalia Mirhoseini, and Thierry Tambe. 2025. On the Role of Tem-
+     (2024).                                                                                 perature Sampling in Test-Time Scaling. Arxiv (2025).
+[21] Ruiyang Ma, Yuxin Yang, Ziqian Liu, Jiaxi Zhang, Min Li, Junhua Huang, and         [47] Yuheng Wu, Jianwen Xie, Denghui Zhang, and Zhaozhuo Xu. 2025. DEL-ToM:
+     Guojie Luo. 2024. VerilogReader: LLM-Aided Hardware Test Generation. LAD                Inference-Time Scaling for Theory-of-Mind Reasoning via Dynamic Epistemic
+     Workshop (2024).                                                                        Logic. EMNLP (2025).
+[22] Daniel Mendoza, Christopher Hahn, and Caroline Trippel. 2024. Translating          [48] Claire Xenia Wolf. 2020. Equivalence Checking with Yosys. GitHub (2020).
+     Natural Language to Temporal Logics with Large Language Models and Model           [49] Zhiyuan Yan, Wenji Fang, Mengming Li, Min Li, Shang Liu, Zhiyao Xie, and
+     Checkers. FMCAD (2024).                                                                 Hongce Zhang. 2025. AssertLLM: Generating Hardware Verification Assertions
+[23] Niklas Muennighoff, Zitong Yang, Weijia Shi, Xiang Lisa Li, Li Fei-Fei, Hannaneh        from Design Specifications via Multi-LLMs. ASP-DAC (2025).
+     Hajishirzi, Luke Zettlemoyer, Percy Liang, Emmanuel Candès, and Tatsunori          [50] Shunyu Yao, Dian Yu, Jeffrey Zhao, Izhak Shafran, Tom Griffiths, Yuan Cao, and
+     Hashimoto. 2025. s1: Simple test-time scaling. EMNLP (2025).                            Karthik Narasimhan. 2023. Tree of thoughts: Deliberate problem solving with
+[24] Bardia Nadimi and Hao Zheng. 2024. A Multi-Expert Large Language Model                  large language models. NeurIPS (2023).
+     Architecture for Verilog Code Generation. LAD Workshop (2024).                     [51] Zhongzhi Yu, Mingjie Liu, Michael Zimmer, Yingyan Celine Lin, Yong Liu, and
+[25] Zehua Pei, Hui-Ling Zhen, Mingxuan Yuan, Yu Huang, and Bei Yu. 2024. BetterV:           Haoxing Ren. 2025. Spec2RTL-Agent: Automated Hardware Code Generation
+     Controlled Verilog Generation with Discriminative Guidance. ICML (2024).                from Complex Specifications Using LLM Agent Systems. Arxiv (2025).
+                                                                                        [52] Yujie Zhao, Hejia Zhang, Hanxian Huang, Zhongming Yu, and Jishen Zhao. 2025.
+                                                                                             MAGE: A Multi-Agent Engine for Automated RTL Code Generation. DAC (2025).
+

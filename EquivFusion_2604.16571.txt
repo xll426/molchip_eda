@@ -1,0 +1,870 @@
+                                             EquivFusion: Unifying Hardware Equivalence Checking from
+                                                           Algorithms to Netlists via MLIR
+                                                       Jiaying Zhu1,3 , Baoqi Zhang1 , Mengxia Tao1 , Kezhi Li3 , Hao Yan1,2 , Qiang Xu3 , Min Li1,2 ∗
+                                                                               1 National  Center of Technology Innovation for EDA, Nanjing, China
+                                                                                               2 Southeast University, Nanjing, China
+                                                                                     3 The Chinese University of Hong Kong, Hong Kong, China
+
+
+                                         Abstract                                                                  Open-source engines such as ABC [9] and Yosys EQY [33, 34] pri-
+                                         Ensuring functional consistency between high-level algorithmic            marily support logic equivalence checking for RTL and gate-level
+                                         models and low-level hardware implementations is a critical chal-         designs, while HW-CBMC [25] targets bounded checking between
+arXiv:2604.16571v1 [cs.AR] 17 Apr 2026
+
+
+
+
+                                         lenge, particularly as modern design flows increasingly span hetero-      C and Verilog. Commercial tools such as Synopsys VC Formal Data-
+                                         geneous abstractions—from deep learning frameworks to hardware            path [29] and Cadence C2RTL [31] focus on C/C++-to-RTL datapath
+                                         netlists. In this paper, we present EqivFusion, an end-to-end             validation, and Synopsys Formality [30] is widely used for RTL-to-
+                                         equivalence checking tool tailored for multi-modal circuit designs.       gate equivalence in synthesis sign-off. Although effective within
+                                         Unlike traditional flows that rely on siloed tools or ad-hoc transla-     their intended scopes, these tools do not provide an extensible
+                                         tion, EquivFusion leverages a verification-oriented MLIR lowering         end-to-end front-end that can directly ingest modern algorithmic
+                                         pipeline to unify diverse entry points—including PyTorch, C/C++,          specifications, such as PyTorch models, together with hardware
+                                         Chisel, Verilog, and gate-level netlists—into a common intermedi-         implementations, such as Verilog or netlists, and align them for
+                                         ate representation. This architecture enables automated, pairwise         equivalence checking. Consequently, cross-modal validation of-
+                                         equivalence checking across diverse abstraction levels by rigor-          ten still relies on simulation-driven flows [8, 19], which require
+                                         ously translating designs into standard formal verification formats,      manually developed testbenches and can miss subtle arithmetic
+                                         i.e., SMT-LIB, BTOR2, AIGER. We demonstrate EquivFusion’s feasi-          mismatches in datapath-intensive designs [7, 16].
+                                         bility to bridge the semantic gap between software specifications            The emergence of MLIR [2, 22] and CIRCT [1] offers a promising
+                                         and hardware realizations, showcasing its effectiveness in facilitat-     foundation for unification. Their multi-level design allows struc-
+                                         ing “shift-left” formal verification for datapath-intensive hardware      tural and semantic information to be captured explicitly across
+                                         designs. EquivFusion is available online1 .                               abstraction boundaries. However, existing MLIR workflows are pri-
+                                                                                                                   marily oriented toward compilation, lacking a verification-oriented
+                                         1     Introduction                                                        pipeline capable of modeling equivalence relations or generating
+                                         The complexity of modern hardware systems has necessitated a              proof obligations. While recent work [15] has explored embed-
+                                         paradigm shift in design flows. To cope with the demands of domain-       ding logic equivalence checking (LEC) and a small subset of Sys-
+                                         specific accelerators and data-intensive workloads, designers are         temVerilog Assertions (SVAs) [13] into MLIR, it does not address the
+                                         moving beyond traditional Register-Transfer Level (RTL) entry             broader challenge of cross-modal hardware equivalence checking.
+                                         points. The contemporary design spectrum is highly heterogeneous:         As verification shifts earlier in the design cycle, there is a critical
+                                         algorithmic specifications are often defined in deep learning frame-      need for a system that leverages MLIR’s representational power
+                                         works like PyTorch [20]; high-level synthesis (HLS) models [12] are       while automating the generation of formal checks.
+                                         written in C++; and hardware construction languages (HCLs) such              To this end, we introduce EqivFusion, an equivalence verifi-
+                                         as Chisel [4] are used to generate RTL, which is subsequently syn-        cation pipeline that unifies heterogeneous design modalities. We
+                                         thesized into gate-level netlists for implementation. This diversity      leverage MLIR not merely as a compilation infrastructure, but as
+                                         enables rapid innovation but introduces a fundamental challenge:          the backbone of a verification workflow. EquivFusion advances the
+                                         ensuring functional correctness across representations that differ        state of hardware verification through the following contributions:
+                                         drastically in semantics, granularity, and tooling support.               • Unified Multi-Modal Frontend: EqivFusion acts as a seman-
+                                            For example, verifying that a PyTorch model faithfully corre-            tic bridge, enabling automated equivalence checking between
+                                         sponds to its Verilog counterpart is critical in domains like mobile        diverse abstraction levels. Users can formally verify a Chisel mod-
+                                         System-on-Chips (SoCs), where camera pipelines increasingly re-             ule against its C++ behavioral specification, or a synthesizable
+                                         place traditional Image Signal Processors (ISP) with end-to-end             PyTorch model directly against its RTL implementation.
+                                         deep neural hardware [28]. Similarly, datapath-intensive accelera-        • Verification-Oriented Lowering: We implement a specialized
+                                         tors for vision or language models often originate from high-level          MLIR pipeline that preserves high-level semantics (e.g., array
+                                         algorithmic intent but must be validated against low-level realiza-         operations, loop structures) where beneficial, while progressively
+                                         tions [11, 12]. These scenarios highlight the need for robust equiv-        lowering hardware specifics to a canonical representation. This
+                                         alence checking across heterogeneous design abstractions [32].              avoids the semantic loss often associated with generic synthesis.
+                                            Existing equivalence checking tools nevertheless remain largely        • Flexible Multi-Engine Backend: Rather than binding to a sin-
+                                         confined to specific abstraction boundaries and design modalities.          gle engine, EquivFusion exports designs to standard formats
+                                         ∗ Correspondence:     min.li@seu.edu.cn                                     including SMT-LIB [5], BTOR2 [27], and AIGER [6]. This flexi-
+                                         1 Code:   https://github.com/FORMiND-Lab/EquivFusion                        bility allows users to leverage best-in-class open-source solvers
+                                                                                                                                                                Jiaying Zhu et al.
+
+
+                                                                                      Algorithmic Side              Modality Gap                   Hardware Side
+  (e.g., Z3 [14], Bitwuzla [26], kissat [17]) tailored to the specific                PyTorch / C / C++                                 Chisel / Verilog / Gate-Level Netlists
+  logic depth of the problem.                                                                                      External Tools
+                                                                                    torch-mlir    Polygeist                               .fir                 Slang
+Ultimately, EqivFusion bridges the semantic gap between specifi-
+cations and implementations, enabling automated “shift-left” veri-              •    Loop Unrolling                 HLS                                  Seq
+                                                                                •    Memref Flatten
+fication that traps functional errors early in the design cycle.                •    Constant Merging
+                                                                                •    Operation Lowering                             Comb + HW
+                                                                                •    Function Lowering
+                                                                                                                           Miter Construction       Core Dialects in CIRCT
+2 Related Work
+2.1 MLIR-based Hardware Infrastructures                                                            •   Building Top Module                       Verif.lec
+                                                                                                   •   Instantiating Spec. and Impl.
+MLIR [2, 22] serves as a reusable compiler infrastructure designed to
+support domain-specific intermediate representations (IRs) through                  Output Formats        AIGER              Btor2                SMT
+a unified dialect system. Its key innovation lies in enabling IRs at
+multiple abstraction levels to coexist and interact, facilitating pro-                Solvers             Kissat            bitwuzla                Z3
+
+gressive lowering and improving interoperability with downstream
+EDA tools. Built on MLIR, CIRCT [1] (Circuit IR Compilers and                                    Figure 1: Overview of EquivFusion.
+Tools) provides a collection of hardware-oriented dialects and tool-
+ing intended to form modular, reusable flows and to interoperate
+                                                                          gate-level netlists. Each input is first translated by existing front-
+with downstream EDA tools. Recent work [15] implements basic
+                                                                          ends into MLIR, bringing heterogeneous specifications into a com-
+logic checks and assertions into CIRCT, yet it is limited to small-
+                                                                          mon intermediate form. At the core, EqivFusion hosts a set of
+scale reasoning and does not address the semantic gap between
+                                                                          verification-oriented dialects on top of CIRCT: sequential designs
+high-level algorithmic models and hardware implementations.
+                                                                          are represented using a dedicated sequential abstraction and can be
+                                                                          selectively unrolled to derive equivalent combinational views, while
+2.2    Hardware Equivalence Checking                                      combinational and hardware-level structure is maintained through
+Equivalence checking is a central technique in hardware verifica-         progressive lowering. On the unified IR, EqivFusion constructs a
+tion for ensuring functional consistency across design transforma-        miter circuit by instantiating the specification and implementation
+tions [21, 23]. Compared to standard flows where designs stabilize        under shared inputs and encoding output equivalence constraints.
+within a single domain, checking equivalence across abstraction           Finally, the miter is exported to standard solver formats (SMT-LIB,
+levels-particularly between software reference models and hard-           BTOR2, AIGER) and discharged to off-the-shelf SAT/SMT solvers.
+ware implementations-remains more challenging. It is commonly             This modular design decouples language front-ends from verifica-
+addressed through simulation-based verification or manually main-         tion back-ends, making it straightforward to extend EqivFusion
+tained reference models, approaches incurring significant engineer-       with new input modalities or solvers.
+ing effort and scale poorly for datapath-intensive designs.
+   Existing tools focus on limited verification scenarios. Commer-        3.2        Verification Scope
+cial solutions such as Synopsys Formality [30] and Cadence Confor-
+mal [10] target RTL-to-netlist equivalence, while Synopsys VC For-        3.2.1 Combinational Equivalence Checking. EqivFusion supports
+mal DPV [29] and Cadence C2RTL [31] support C-to-RTL validation.          combinational equivalence checking for designs that can be mod-
+Open-source tools including ABC [9], the Yosys EQY flow [33, 34],         eled as pure functions from inputs to outputs within a single cycle.
+and HW-CBMC [25] provide scalable boolean or bounded reason-              This setting covers a wide range of modules extracted from larger
+ing, but are tightly coupled to fixed language pairs and RTL/netlist      systems, including arithmetic kernels, feed-forward blocks, and
+flows, lacking extensible front-end support for modern algorithmic        bit-precise datapath components, which may arise as standalone
+specifications and hardware languages such as PyTorch or Chisel.          designs or as combinational regions from larger sequential systems.
+                                                                          3.2.2 Transactional Equivalence Checking. Beyond purely combina-
+3 Overview of the Tool                                                    tional settings, EqivFusion also targets equivalence checking for
+                                                                          multi-cycle designs, where hardware behavior spans multiple clock
+3.1 Overview of Architecture                                              cycles. In such scenarios, the two implementations may differ in
+EqivFusion addresses cross-modal equivalence checking between             cycle-level timing, latency, or internal pipelining, yet are expected
+algorithmic specifications and hardware implementations by uni-           to produce equivalent results over a complete transaction from
+fying heterogeneous inputs into a common intermediate represen-           inputs to outputs. Typical examples include validating an algorith-
+tation. To support “shift-left” verification, it adopts a verification-   mic reference model against a pipelined RTL implementation, or
+oriented lowering strategy that preserves reasoning-relevant se-          checking a high-level description with implicit scheduling against
+mantics and delays bit-level refinement when possible. The tool is        a multi-cycle hardware realization.
+designed for datapath-intensive modules dominated by arithmetic
+and structured dataflow (e.g., kernels and accelerator datapaths),        4 Implementation Details
+while control-dominant protocols with rich temporal behaviors are
+out of scope and are better served by hardware model checking [18].       4.1 User Interface and Workflow
+   As shown in Figure 1, EqivFusion accepts designs from di-              The EqivFusion framework is accessed via its primary command-
+verse entry points, including PyTorch, C/C++, Chisel, Verilog, and        line interface (CLI), the equiv_fusion utility. A typical hardware
+EquivFusion: Unifying Hardware Equivalence Checking from Algorithms to Netlists via MLIR
+
+
+equivalence verification workflow consists of five sequential steps,                  4.3    Miter Construction Middle-End
+each invoked by a specific subcommand:                                                The equiv_miter command orchestrates the miter circuit construc-
+                                                                                      tion process, synthesizing a unified verification model from the
+                                                                                      distinct specification and implementation modules. The resulting
+      # Step 1: Specify input / output ports for algorithmic
+           design                                                                     miter circuit is subsequently exported into standard formats to
+      set_port <- input | - output > port - name                                      facilitate formal equivalence checking.
+      # Step 2: Read specification design
+      read_c | read_v | read_firrtl - spec - top < module - name > <                  4.3.1 Input/Output Mapping. The fundamental premise of the equiv-
+           input - file >                                                             alence verification model in EqivFusion is that, given identical
+      # Step 3: Read implementation design
+      read_c | read_v | read_firrtl - impl - top < module - name > <
+                                                                                      input stimuli, both the specification and implementation modules
+           input - file >                                                             must produce identical outputs. Consequently, prior to construct-
+      # Step 4: Construct miter and generate output file                              ing the miter model, EqivFusion establishes a one-to-one I/O
+      equiv_miter - specModule < module - name > - implModule <
+           module - name > - mitermode < smtlib | btor2 | aiger > -o <                correspondence between the spec. module and the impl. module via
+           miter - file >                                                             a port matching mechanism. EqivFusion establishes a one-to-one
+      # Step 5: Run solver for verification                                           correspondence between specification and implementation ports
+      solver_runner - solver < solver - name > - inputfile < miter -
+           file >                                                                     by enforcing consistency in port count, names, and types. Upon
+                                                                                      successful validation, EqivFusion binds the ports by name to fi-
+                                                                                      nalize the mapping for verification. Conversely, if any check fails,
+                       Listing 1: Execute Steps
+                                                                                      the tool reports a mismatch error and terminates the process.
+                                                                                      4.3.2 Construct Miter. EqivFusion supports multiple modes for
+4.2     Unified Multi-Modal Frontend                                                  miter construction, including smtlib, btor2, and aiger. Depending
+To bridge the modality gap between heterogeneous abstraction                          on the selected mode, equivalence constraints are encoded either
+levels, EqivFusion implements specialized translation flows built                     as word-level assertions or bit-level XOR checks, enabling compati-
+upon the CIRCT infrastructure. These flows map both algorithmic                       bility across SAT and SMT solvers.
+(Pytorch/C/C++) and hardware (Chisel/Verilog/netlists) descrip-
+tions onto a unified intermediate representation comprised of the
+CIRCT core dialects (HW, Comb, Seq, and Verif).
+4.2.1 Algorithmic Description Translation. For high-level languages
+like C/C++ and PyTorch, EqivFusion targets a specific synthe-                         4.4    Solving Backends and Verification Results
+sizable subset conducive to High-Level Synthesis (HLS). Eqiv-                         The solver_runner command serves as the unified interface be-
+Fusion leverages external compiler infrastructures to convert                         tween EqivFusion’s internal IR and external formal verification
+high-level specifications into the MLIR Affine dialect. Specifically,                 engines. It automates the invocation of backend solvers tailored to
+Polygeist [24] translates C/C++ programs, while torch-mlir [3] and                    the specific verification format generated in the previous stage.
+upstream MLIR tooling are used to convert PyTorch models.                             4.4.1 Supported Solvers. EqivFusion currently integrates three
+With the Affine dialect as the entry point, EqivFusion imple-                         industry-standard solvers to cover different verification needs:
+ments a custom HLS flow built upon the CIRCT infrastructure. This                     Z3 [14] (for SMT-LIB), Bitwuzla [26] (optimized for BTOR2 word-
+flow progressively lowers the Affine IR by applying a sequence                        level reasoning), and Kissat [17] (for AIGER bit-level verification).
+of both existing CIRCT transformations and custom-implemented                         This flexibility allows users to select the most efficient engine based
+passes. The flow executes key operations including Loop Unrolling,                    on the circuit’s complexity and abstraction level.
+Memref Flattening, Constant Merging, and Operation/Function                           4.4.2 Verification Outcome and Debugging. The solver’s output pro-
+Lowering, ultimately converting the high-level representation into                    vides a definitive conclusion regarding the functional consistency
+an IR expressed in CIRCT’s core dialects.                                             of the design pair: UNSAT (Equivalent) indicates that no input com-
+4.2.2 Hardware Description Translation. For Chisel designs, Eqiv-                     bination exists that causes the outputs to diverge, proving that the
+Fusion utilizes firtool (a utility within CIRCT) to parse the .fir file               implementation is functionally equivalent to the specification; SAT
+generated by the Chisel compiler and convert it into an IR expressed                  (Bugs Found) indicates that the designs are not equivalent. Crucially,
+in CIRCT’s core dialects. For Verilog/Netlist inputs, the tool em-                    EqivFusion captures the counterexample provided by the solver —
+ploys circt-verilog (also within CIRCT), which leverages the Slang                    a specific assignment of input values that triggers the mismatch.
+parser to process the source designs broad syntactic support. Both                    This counterexample serves as a precise diagnostic trace, enabling
+paths ultimately convert the hardware descriptions into the unified                   designers to reproduce the error and pinpoint the logic bug within
+IR expressed in CIRCT’s core dialects.                                                the hardware implementation.
+Notably, EqivFusion implements sequential unrolling to handle
+state-dependent logic. This technique expands the sequential cir-
+cuitry over a specified number of clock cycles (𝑘) to construct a
+cumulative combinational model. This model is behaviorally equiv-
+alent to the original design over the 𝑘 unrolled time-frames, thereby                 5     Usage Scenarios and Case Studies
+enabling transactional equivalence checking to rigorously verify                      This section demonstrates the practical usage of EqivFusion
+state transitions across a finite temporal window.                                    through representative case studies.
+                                                                                                                                    Jiaying Zhu et al.
+
+
+5.1      Example 1: C++ v.s. Chisel
+                                                                            module {
+5.1.1 Experimental Setup. We verify a sorting module for unsigned               func . func @dot (% arg0 : memref <2 xi8 > , % arg1 : memref
+                                                                                      <2 xi8 >) -> memref < i8 > {
+integers to demonstrate equivalence checking across different ab-                    ....
+straction levels. The setup contrasts a sequential software reference                affine . for % arg2 = 0 to 2 {
+against a parallel hardware implementation:                                               %2 = affine . load % arg0 [% arg2 ] : memref <2
+                                                                                                xi8 >
+Specification (C++): Bubble Sort algorithm (Listing 2)                                    %3 = affine . load % arg1 [% arg2 ] : memref <2
+Implementation (Chisel): Bitonic Sort algorithm (Listing 3)                                     xi8 >
+                                                                                          %4 = arith . muli %2 , %3 : i8
+                                                                                          affine . store %4 , % alloc [% arg2 ] : memref <2
+      # define N 8                                                                              xi8 >
+      extern "C" void Sort ( unsigned char input [ N ] , unsigned                    }
+            char output [ N ]) {                                                     ...
+           // Sorts the ' input ' array , stores the result in '                     return % alloc_1 : memref < i8 >
+                output '                                                        }
+           ...                                                              }
+      }
+
+                  Listing 2: Sort.cpp (Bubble Sort)                                             Listing 5: dot.mlir
+
+      class Sort ( width : Int = 8) extends RawModule {                 Implementation (Netlist): The hardware implementation begins
+          val input = IO ( Input ( Vec (8 , UInt ( width . W )) ) )     as a hand-written Register-Transfer Level (RTL) Verilog design
+          val output = IO ( Output ( Vec (8 , UInt ( width .W ) ) ) )
+          // Sorts the ' io . input ', drives the result to ' io .      (Listing 6). To simulate a realistic backend flow, we employ the open-
+               output '                                                 source synthesis suite Yosys to compile RTL into a flattened gate-
+          ...                                                           level netlist. The synthesis targets cmos_cells.lib, a representative
+      }
+                                                                        standard cell library containing fundamental combinational logic
+                 Listing 3: Sort.scala (Bitonic Sort)                   gates, resulting in the structural netlist shown in Listing 7.
+5.1.2 Verification Process and Results. We evaluate EqivFusion by
+conducting verification across two distinct scenarios.
+                                                                            module dot2_comb #(
+Experiment I: Consistent Sorting Order Verification. In the                     parameter N        = 2,      // Vector length
+baseline scenario, both the C++ specification and the Chisel imple-             parameter W        = 8,      // Bit - width of element
+                                                                                parameter ACC_W    = 32 , // Bit - width of
+mentation are configured to sort the input array in ascending order.                  accumulator
+The backend solver returns UNSAT, proving the Chisel implementa-                parameter O_W = 8            // Bit - width of Output
+tion is functionally equivalent to the C++ specification, despite the       )(
+                                                                                input logic signed [N -1:0] [W -1:0] arg_0 ,
+fundamental algorithmic disparity (Bubble Sort vs. Bitonic Sort).               input logic signed [N -1:0] [W -1:0] arg_1 ,
+Experiment II: Discrepancy Detection (Bug Injection). Subse-                    output logic signed [0:0][ W -1:0] out_0
+quently, to validate the tool’s error detection capability, we modify       );
+                                                                                logic signed [N -1:0] [(2* W ) -1:0] prod ;
+the C++ specification to sort in descending order while leaving                 genvar i ;
+the Chisel implementation unchanged (ascending). The solver cor-                generate
+                                                                                    for ( i = 0; i < N ; i = i + 1) begin : GEN_PROD
+rectly returns SAT, successfully flagging the semantic mismatch                          assign prod [ i ] = $signed ( arg_0 [ i ]) *
+and identifying the designs as non-equivalent.                                                $signed ( arg_1 [ i ]) ;
+                                                                                    end
+                                                                                endgenerate
+5.2      Example 2: PyTorch v.s. Gate-Level Netlist                             logic signed [ ACC_W -1:0] sum_reg ;
+                                                                                ...    // Accumulate all products into sum_reg .
+5.2.1 Experimental Setup. This case study targets the verification              assign out_0 = sum_reg [ O_W -1:0];
+of a fundamental deep learning primitive: a dot product operator            endmodule
+applied to two 2-dimensional, 8-bit integer vectors.
+Specification(Pytorch): We define a high-level torch.nn.Module                                    Listing 6: dot.v
+that encapsulates the standard torch.dot operation (Listing 4). To
+bridge the gap between Python-based deep learning frameworks
+and hardware verification, we leverage the torch-mlir compiler              module dot2_comb ( arg_0 , arg_1 , out_0 ) ;
+infrastructure. This pipeline automatically lowers the PyTorch mod-             wire _0000_ ;
+                                                                                wire _0001_ ;
+ule into the MLIR Affine dialect (Listing 5), preserving the loop               ...
+structures and memory access patterns required for formal analysis.             NOT _0852_ (. A ( arg_0 [8]) , . Y ( _0307_ ) ) ;
+                                                                                ...
+      class DotModule ( torch . nn . Module ) :                             endmodule
+          def mm ( self , a , b ) :
+              return torch . dot (a , b )
+                                                                                                 Listing 7: netlist.v
+          def forward ( self , a , b ) :
+              return self . mm (a , b )                                 5.2.2 Verification Process and Results. We apply EqivFusion to
+                                                                        verify the equivalence between the Affine MLIR (Spec.) and the syn-
+                           Listing 4: dot.py                            thesized Netlist (Impl.) across two distinct precision configurations:
+EquivFusion: Unifying Hardware Equivalence Checking from Algorithms to Netlists via MLIR
+
+
+Experiment I: 8-bit Output Verification. In the setup, both the                             [16] Rolf Drechsler and Alireza Mahzoon. 2022. Polynomial formal verification: Ensur-
+PyTorch specification and the Verilog implementation are config-                                 ing correctness under resource constraints. In Proceedings of the 41st IEEE/ACM
+                                                                                                 International Conference on Computer-Aided Design. 1–9.
+ured with 8-bit inputs and outputs. The solver returns UNSAT, prov-                         [17] ABKFM Fleury and Maximilian Heisinger. 2020. Cadical, kissat, paracooba,
+ing the gate-level netlist is functionally equivalent to the high-level                          plingeling and treengeling entering the sat competition 2020. Sat Competition
+                                                                                                 2020 (2020), 50.
+PyTorch specification within the constrained 8-bit domain.                                  [18] Alberto Griggio and Marco Roveri. 2015. Comparing different variants of the IC3
+Experiment II: 32-bit Output Verification (Precision Mis-                                        algorithm for hardware model checking. IEEE Transactions on Computer-Aided
+match). We extend both designs to 32-bit outputs, upon which the                                 Design of Integrated Circuits and Systems 35, 6 (2015), 1026–1039.
+                                                                                            [19] Daniel Große, Markus Groß, Ulrich Kühne, and Rolf Drechsler. 2011. Simulation-
+solver returns SAT, indicating non-equivalence. EqivFusion pin-                                  based equivalence checking between SystemC models at different levels of ab-
+points the root cause to the Verilog implementation’s sign-extension                             straction. In Proceedings of the 21st Edition of the Great Lakes Symposium on Great
+of intermediate signals: the hardware design sign-extends inter-                                 Lakes Symposium on VLSI. Association for Computing Machinery, New York, NY,
+                                                                                                 USA, 223–228. doi:10.1145/1973009.1973054
+mediate values during the calculation, creating a subtle semantic                           [20] Sagar Imambi, Kolla Bhanu Prakash, and GR Kanagachidambaresan. 2021. Py-
+divergence from the torch specification.                                                         Torch. In Programming with TensorFlow: solution for edge computing applications.
+                                                                                                 Springer, 87–104.
+                                                                                            [21] Andreas Kuehlmann and Cornelis A. J. van Eijk. 2002. Combinational and
+6      Conclusion                                                                                Sequential Equivalence Checking. Springer US, Boston, MA, 343–372.
+                                                                                            [22] Chris Lattner, Mehdi Amini, Uday Bondhugula, Albert Cohen, Andy Davis,
+This paper presents EqivFusion, a unified equivalence checking                                   Jacques Pienaar, River Riddle, Tatiana Shpeisman, Nicolas Vasilache, and Olek-
+framework that enables formal reasoning across heterogeneous                                     sandr Zinenko. 2021. MLIR: Scaling Compiler Infrastructure for Domain Specific
+                                                                                                 Computation. In 2021 IEEE/ACM International Symposium on Code Generation
+design modalities, from high-level algorithmic specifications to                                 and Optimization (CGO). 2–14. doi:10.1109/CGO51591.2021.9370308
+hardware implementations. Built on MLIR and CIRCT, EqivFu-                                  [23] João P Marques-Silva and Karem A Sakallah. 2000. Boolean satisfiability in elec-
+                                                                                                 tronic design automation. In Proceedings of the 37th Annual Design Automation
+sion provides an automated, solver-agnostic pipeline that system-                                Conference. 675–680.
+atically lowers diverse inputs into a common logic representation,                          [24] William S. Moses, Lorenzo Chelini, Ruizhe Zhao, and Oleksandr Zinenko. 2021.
+eliminating the need for manually maintained reference models.                                   Polygeist: Raising C to Polyhedral MLIR. In Proceedings of the ACM International
+                                                                                                 Conference on Parallel Architectures and Compilation Techniques (Virtual Event)
+By supporting equivalence checking early in the design flow, the                                 (PACT ’21). Association for Computing Machinery, New York, NY, USA, 12 pages.
+framework facilitates shift-left verification for datapath-intensive                        [25] Rajdeep Mukherjee, Mitra Purandare, Raphael Polig, and Daniel Kroening.
+designs. As an open-source tool, EqivFusion establishes the first                                2017. Formal Techniques for Effective Co-verification of Hardware/Software
+                                                                                                 Co-designs. doi:10.1145/3061639.3062253
+step towards cross-layer formal verification. We plan to integrate                          [26] Aina Niemetz and Mathias Preiner. 2023. Bitwuzla. In International Conference
+it into the CIRCT ecosystem to support standardized equivalence                                  on Computer Aided Verification. Springer, 3–17.
+                                                                                            [27] Aina Niemetz, Mathias Preiner, Clifford Wolf, and Armin Biere. 2018. Btor2,
+checking within MLIR-based hardware compilation flows.                                           btormc and boolector 3.0. In International Conference on Computer Aided Verifi-
+                                                                                                 cation. Springer, 587–595.
+                                                                                            [28] Eli Schwartz, Raja Giryes, and Alex M Bronstein. 2018. Deepisp: Toward learning
+References                                                                                       an end-to-end image processing pipeline. IEEE Transactions on Image Processing
+ [1]   2025. CIRCT: Circuit IR Compilers and Tools. https://circt.llvm.org/.                     28, 2 (2018), 912–923.
+ [2]   2025. MLIR: Multi-Level Intermediate Representation. https://mlir.llvm.org/.         [29] Synopsys. 2025. VC Formal Datapath Validation. https://www.synopsys.com/
+ [3]   2025. torch-mlir. https://github.com/llvm/torch-mlir.                                     verification/static-and-formal-verification/vc-formal/vc-formal-datapath-
+ [4]   Jonathan Bachrach, Huy Vo, Brian Richards, Yunsup Lee, Andrew Waterman,                   validation.html.
+       Rimas Avižienis, John Wawrzynek, and Krste Asanović. 2012. Chisel: constructing      [30] Synopsys. 2026.             Formality: RTL-to-Gate Equivalence Checking.
+       hardware in a scala embedded language. In Proceedings of the 49th annual design           https://www.synopsys.com/implementation-and-signoff/signoff/formality-
+       automation conference. 1216–1225.                                                         equivalence-checking.html. Accessed: 2026-01-04.
+ [5]   Clark Barrett, Aaron Stump, Cesare Tinelli, et al. 2010. The smt-lib standard:       [31] Cadence Design Systems. 2025.                     Jasper C Formal Verification.
+       Version 2.0. In Proceedings of the 8th international workshop on satisfiability           https://www.cadence.com/en_US/home/tools/system-design-and-
+       modulo theories (Edinburgh, UK), Vol. 13. 14.                                             verification/formal-and-static-verification/jasper-c-formal-verification.html.
+ [6]   Armin Biere. 2007. The AIGER and-inverter graph (AIG) format version 20071012.       [32] Yanzhao Wang, Fei Xie, Zhenkun Yang, Pasquale Cocchini, and Jin Yang. 2023.
+       (2007).                                                                                   An equivalence checking framework for agile hardware design. In Proceedings of
+ [7]   Manuel Blum and Hal Wasserman. 2002. Reflections on the Pentium division                  the 28th Asia and South Pacific Design Automation Conference. 26–32.
+       bug. IEEE Trans. Comput. 45, 4 (2002), 385–393.                                      [33] Clifford Wolf, Johann Glaser, and Johannes Kepler. 2013. Yosys-A Free Verilog
+ [8]   Nicola Bombieri, Franco Fummi, and Graziano Pravadelli. 2008. RTL-TLM equiv-              Synthesis Suite. https://api.semanticscholar.org/CorpusID:202611483
+       alence checking based on simulation. In Proceedings of IEEE East-West Design &       [34] YosysHQ. 2023. EQY: Equivalence Checking with Yosys. https://github.com/
+       Test Symposium (EWDTS’08). 214–217. doi:10.1109/EWDTS.2008.5580149                        YosysHQ/eqy.
+ [9]   Robert Brayton and Alan Mishchenko. 2010. ABC: An academic industrial-
+       strength verification tool. In International Conference on Computer Aided Verifi-
+       cation. Springer, 24–40.
+[10]   Cadence Design Systems. 2025. Conformal Equivalence Checker Datasheet.
+       https://www.cadence.com/en_US/home/resources/datasheets/conformal-
+       equivalence-checker-ds.html.
+[11]   Tianqi Chen, Thierry Moreau, Ziheng Jiang, Lianmin Zheng, Eddie Yan, Haichen
+       Shen, Meghan Cowan, Leyuan Wang, Yuwei Hu, Luis Ceze, et al. 2018. { TVM } :
+       An automated { End-to-End } optimizing compiler for deep learning. In 13th
+       USENIX Symposium on Operating Systems Design and Implementation (OSDI 18).
+       578–594.
+[12]   Philippe Coussy and Adam Morawiec. 2010. High-level synthesis. Vol. 1. Springer.
+[13]   Sayantan Das, Rizi Mohanty, Pallab Dasgupta, and Partha Pratim Chakrabarti.
+       2006. Synthesis of system verilog assertions. In Proceedings of the Design Au-
+       tomation & Test in Europe Conference, Vol. 2. IEEE, 1–6.
+[14]   Leonardo De Moura and Nikolaj Bjørner. 2008. Z3: An efficient SMT solver. In
+       International conference on Tools and Algorithms for the Construction and Analysis
+       of Systems. Springer, 337–340.
+[15]   Amelia Dobis. 2024. Formal Verification of Hardware using MLIR. Master’s thesis.
+       ETH Zurich.
+                                                                                                                            Jiaying Zhu et al.
+
+
+A     Walk through EquivFusion                                                      unsigned char low = 0;
+A recorded walkthrough is available at https://youtu.be/                            for ( unsigned int j = 1; j < N ; j ++) {
+AdEeZHU54qA.                                                                            if ( j <= i ) {
+                                                                                             if ( temp [ j ] > high ) {
+                                                                                                  low = high ;
+A.1     Installation                                                                              high = temp [ j ];
+                                                                                             } else {
+EqivFusion is compatible with Linux and macOS environments.                                       low = temp [ j ];
+The following steps(Listing 8) outline the procedure to clone the                            }
+repository, configure the build system using CMake and Ninja, and                       } else {
+                                                                                             low = temp [ j - 1];
+install the required solvers (including AIGER, Bitwuzla and Kissat):                    }
+
+    # Clone the repository                                                               temp [ j - 1] = low ;
+    git clone git@github . com : FORMiND - Lab / EquivFusion . git                  }
+    cd EquivFusion
+                                                                                    temp [ i ] = high ;
+    # Configure and build the project                                          }
+    mkdir build && cd build
+    cmake -G Ninja ..                                                          for ( unsigned int i = 0; i < N ; i ++) {
+                                                                                   output [ i ] = temp [ i ];
+    # Build                                                                    }
+    ninja                                                                  }
+
+    # Install solvers                                                                         Listing 10: Sort.cpp
+    ninja install_solvers
+
+    # Add ' EquivFusion / build / bin ' to your PATH environment
+                                                                       This C++ source is lowered into the MLIR Affine dialect(Listing 11)
+          variable                                                     using Polygeist:
+    export PATH =" $PWD / bin /: $PATH "
+
+                                                                           // Sort . mlir
+    Listing 8: Commands to Build and Install EquivFusion                   module {
+                                                                             func . func @Sort (% arg0 : memref <8 xi8 > { polygeist .
+Building EqivFusion requires git, ninja, python3, cmake, a C++                     param_name = " input "} , % arg1 : memref <8 xi8 > {
+toolchain, and the readline library, along with the z3 solver in the               polygeist . param_name = " output "}) attributes {
+system PATH.                                                                       llvm . linkage = # llvm . linkage < external >} {
+                                                                               % c8 = arith . constant 8 : index
+                                                                               % alloca = memref . alloca () : memref <8 xi8 >
+A.2     Docker                                                                 affine . for % arg2 = 0 to 8 {
+                                                                                  %0 = affine . load % arg0 [% arg2 ] : memref <8 xi8 >
+To facilitate reproducibility and ease of deployment, we provide                  affine . store %0 , % alloca [% arg2 ] : memref <8 xi8 >
+a Docker-based environment. The Docker image can be built and                  }
+                                                                               affine . for % arg2 = 1 to 8 {
+run using the following commands(Listing 9):                                      %0 = arith . subi % c8 , % arg2 : index
+                                                                                  %1 = arith . index_cast %0 : index to i32
+    $ docker build -t equivfusion .                                               %2 = affine . load % alloca [0] : memref <8 xi8 >
+    $ docker run -it equivfusion                                                  %3 = affine . for % arg3 = 1 to 8 iter_args (% arg4 =
+                                                                                          %2) -> ( i8 ) {
+                                                                                     %4 = arith . index_cast % arg3 : index to i32
+       Listing 9: Commands to Build and Run Docker                                   %5 = arith . cmpi ule , %4 , %1 : i32
+                                                                                     %6:2 = scf . if %5 -> ( i8 , i8 ) {
+A.3     Run Examples                                                                   %7 = affine . load % alloca [% arg3 ] : memref <8
+                                                                                              xi8 >
+A.3.1 C++ v.s. Chisel. This appendix provides the complete source                      %8 = arith . extui %7 : i8 to i32
+code and execution workflow for the C++ Specification vs Chisel                        %9 = arith . extui % arg4 : i8 to i32
+                                                                                       %10 = arith . cmpi sgt , %8 , %9 : i32
+Implementation case study presented in Section 5.1.                                    %11 = arith . select %10 , % arg4 , %7 : i8
+Specification(C++): The high-level specification is written in C++                     %12 = arith . select %10 , %7 , % arg4 : i8
+(Listing 10), implementing the Bubble Sort algorithm:                                  scf . yield %11 , %12 : i8 , i8
+                                                                                     } else {
+                                                                                       %7 = affine . load % alloca [% arg3 - 1] : memref
+    // Sort . cpp                                                                             <8 xi8 >
+    # include < cstdint >                                                              scf . yield %7 , % arg4 : i8 , i8
+                                                                                     }
+    # define N 8                                                                     affine . store %6#0 , % alloca [% arg3 - 1] : memref
+                                                                                           <8 xi8 >
+     extern "C" void Sort ( unsigned char input [ N ] , unsigned                     affine . yield %6#1 : i8
+          char output [ N ]) {                                                    }
+         unsigned char temp [ N ];                                                affine . store %3 , % alloca [ -% arg2 + 8] : memref <8
+                                                                                        xi8 >
+         for ( unsigned int i = 0; i < N ; i ++) {                             }
+             temp [i] = input [ i ];                                           affine . for % arg2 = 0 to 8 {
+         }                                                                        %0 = affine . load % alloca [% arg2 ] : memref <8 xi8 >
+                                                                                  affine . store %0 , % arg1 [% arg2 ] : memref <8 xi8 >
+         for ( unsigned int i = N - 1; i > 0; i - -) {                         }
+             unsigned char high = temp [0];                                    return
+EquivFusion: Unifying Hardware Equivalence Checking from Algorithms to Netlists via MLIR
+
+
+        }                                                                                           output (0)    :=    o0
+    }                                                                                               output (1)    :=    o1
+                                                                                                    output (2)    :=    o2
+                                                                                                    output (3)    :=    o3
+                             Listing 11: Sort.mlir                                                  output (4)    :=    o4
+                                                                                                    output (5)    :=    o5
+Implementation(Chisel): The hardware implementation is de-                                          output (6)    :=    o6
+scribed in Chisel (Listing 12), implementing a Bitonic Sorter:                                      output (7)    :=    o7
+                                                                                               }
+
+    // Sort . scala                                                                            object Sort extends App {
+    import chisel3 . _                                                                           ( new ChiselStage ) . execute ( args , Seq ( chisel3 . stage .
+    import circt . stage . ChiselStage                                                                 ChiselGeneratorAnnotation (() = > new Sort (8) )))
+                                                                                               }
+    class CompareAndSwap ( width : Int ) extends RawModule {
+      val io = IO ( new Bundle {
+         val a = Input ( UInt ( width . W ) )                                                                            Listing 12: Sort.scala
+         val b = Input ( UInt ( width . W ) )
+         val min = Output ( UInt ( width . W ) )                                           This design is compiled into the FIRRTL intermediate representation
+         val max = Output ( UInt ( width . W ) )                                           (Listing 13) using sbt:
+      })
+
+        when ( io .a <= io . b ) {                                                             FIRRTL version 3.3.0
+           io . min := io . a                                                                  circuit Sort :%[[
+           io . max := io . b                                                                    {
+        }. otherwise {                                                                              " class ":" firrtl . transforms . DedupGroupAnnotation ",
+           io . min := io . b                                                                       " target ":"~ Sort | CompareAndSwap " ,
+           io . max := io . a                                                                       " group ":" CompareAndSwap "
+        }                                                                                        },
+    }
+                                                                                                    ......
+    class Sort ( width : Int = 8) extends RawModule {
+      val input = IO ( Input ( Vec (8 , UInt ( width . W ) ) ))                                     {
+      val output = IO ( Output ( Vec (8 , UInt ( width . W )) ) )                                       " class ":" firrtl . transforms . DedupGroupAnnotation ",
+                                                                                                        " target ":"~ Sort | Sort " ,
+        def CAS (a: UInt , b : UInt ) : ( UInt , UInt ) = {                                             " group ":" Sort "
+          val m = Module ( new CompareAndSwap ( width ) )                                           }
+          m. io .a := a                                                                        ]]
+          m. io .b := b                                                                             module CompareAndSwap :
+          (m. io . min , m . io . max )                                                               output io : { flip a : UInt <8 > , flip b : UInt <8 > ,
+        }                                                                                                  min : UInt <8 > , max : UInt <8 >}
+
+        // === Stage 1 = = =                                                                            node _T =      leq ( io .a , io . b )
+        val ( s1 _0, s1 _ 1) = CAS ( input (0) ,                 input (1) )                            when _T :
+        val ( s1 _3, s1 _ 2) = CAS ( input (2) ,                 input (3) ) // Swap                      connect      io . min , io . a
+             order for bitonic merge                                                                      connect      io . max , io . b
+        val ( s1 _4, s1 _ 5) = CAS ( input (4) ,                 input (5) )                            else :
+        val ( s1 _7, s1 _ 6) = CAS ( input (6) ,                 input (7) ) // Swap                      connect      io . min , io . b
+             order                                                                                        connect      io . max , io . a
+
+        // === Stage 2 = = =                                                                   ......
+        val ( s2 _0_t , s2 _ 2 _ t ) = CAS ( s1 _ 0 , s1 _ 2)
+        val ( s2 _1_t , s2 _ 3 _ t ) = CAS ( s1 _ 1 , s1 _ 3)                                       module Sort :
+        val ( s2 _0, s2 _ 1) = CAS ( s2 _ 0 _t , s2 _ 1 _ t )                                         input input : UInt <8 >[8]
+        val ( s2 _2, s2 _ 3) = CAS ( s2 _ 2 _t , s2 _ 3 _ t )                                         output output : UInt <8 >[8]
+
+        val ( s2 _6_t , s2 _ 4 _ t ) = CAS ( s1 _ 4 , s1 _ 6) // Descending                             inst m of CompareAndSwap
+               merge                                                                                    connect m . io .a , input [0]
+        val ( s2 _7_t , s2 _ 5 _ t ) = CAS ( s1 _ 5 , s1 _ 7)                                           connect m . io .b , input [1]
+        val ( s2 _5, s2 _ 4) = CAS ( s2 _ 4 _t , s2 _ 5 _ t )
+        val ( s2 _7, s2 _ 6) = CAS ( s2 _ 6 _t , s2 _ 7 _ t )                                       ......
+
+        // === Stage 3 = = =                                                                            connect   output [4] ,      m_22 . io . min
+        val ( s3 _0_t1 , s3 _ 4 _ t1 )           =   CAS ( s2 _ 0 ,   s2 _ 4)                           connect   output [5] ,      m_22 . io . max
+        val ( s3 _1_t1 , s3 _ 5 _ t1 )           =   CAS ( s2 _ 1 ,   s2 _ 5)                           connect   output [6] ,      m_23 . io . min
+        val ( s3 _2_t1 , s3 _ 6 _ t1 )           =   CAS ( s2 _ 2 ,   s2 _ 6)                           connect   output [7] ,      m_23 . io . max
+        val ( s3 _3_t1 , s3 _ 7 _ t1 )           =   CAS ( s2 _ 3 ,   s2 _ 7)
+
+        val   ( s3 _0_t2 ,       s3 _ 2 _ t2 )   =   CAS ( s3 _ 0 _ t1 ,   s3 _ 2 _ t1 )                                  Listing 13: Sort.fir
+        val   ( s3 _1_t2 ,       s3 _ 3 _ t2 )   =   CAS ( s3 _ 1 _ t1 ,   s3 _ 3 _ t1 )
+        val   ( s3 _4_t2 ,       s3 _ 6 _ t2 )   =   CAS ( s3 _ 4 _ t1 ,   s3 _ 6 _ t1 )   Execution and Results: To perform the equivalence check, the
+        val   ( s3 _5_t2 ,       s3 _ 7 _ t2 )   =   CAS ( s3 _ 5 _ t1 ,   s3 _ 7 _ t1 )   following commands(Listing 14) are executed in equiv_fusion:
+        val   (o0 ,   o1 )   =    CAS ( s3 _ 0 _ t2 ,    s3 _ 1 _ t2 )
+        val   (o2 ,   o3 )   =    CAS ( s3 _ 2 _ t2 ,    s3 _ 3 _ t2 )                         read_c - spec - top Sort Sort . mlir
+        val   (o4 ,   o5 )   =    CAS ( s3 _ 4 _ t2 ,    s3 _ 5 _ t2 )                         read_fir - impl - top Sort Sort . fir -- scalarize - public -
+        val   (o6 ,   o7 )   =    CAS ( s3 _ 6 _ t2 ,    s3 _ 7 _ t2 )                              modules false -- scalarize - public - modules false --
+                                                                                                    preserve - aggregate all
+                                                                                                                                  Jiaying Zhu et al.
+
+
+    equiv_miter - specModule Sort - implModule Sort -                                  }
+         mitermode aiger -o miter . aiger                                              % alloc_0 = memref . alloc () { alignment = 64 : i64 } :
+    solver_runner -- solver kissat -- inputfile miter . aiger                                 memref < i64 >
+                                                                                       affine . store % c0_i64 , % alloc_0 [] : memref < i64 >
+Listing 14: Commands to Run C++ v.s. Chisel Equivalence                                affine . for % arg2 = 0 to 2 {
+                                                                                          %2 = affine . load % alloc [% arg2 ] : memref <2 xi8 >
+Checking                                                                                  %3 = affine . load % alloc_0 [] : memref < i64 >
+                                                                                          %4 = arith . extsi %2 : i8 to i64
+The solver returns UNSAT, proving that the Chisel implementation                          %5 = arith . addi %4 , %3 : i64
+is functionally equivalent to the C++ specification despite algorith-                     affine . store %5 , % alloc_0 [] : memref < i64 >
+                                                                                       }
+mic differences.                                                                       % alloc_1 = memref . alloc () { alignment = 64 : i64 } :
+                                                                                              memref < i8 >
+A.3.2 Pytorch v.s. Netlist. This appendix details the complete                         %0 = affine . load % alloc_0 [] : memref < i64 >
+source artifacts and verification workflow for the PyTorch Specifi-                    %1 = arith . trunci %0 : i64 to i8
+                                                                                       affine . store %1 , % alloc_1 [] : memref < i8 >
+cation vs Gate-Level Netlist case study presented in Section5.2.                       return % alloc_1 : memref < i8 >
+Specification(Pytorch): The high-level specification is defined as                 }
+a PyTorch module (Listing 15) performing a dot product operation:             }
+
+
+    # dot . py                                                                                      Listing 16: dot.mlir
+    from typing import List
+                                                                           Implementation(Netlist): The hardware implementation origi-
+    import torch
+    import torch . nn as nn                                                nates from a SystemVerilog design (Listing 17):
+
+    from torch_mlir import fx
+                                                                              // dot . v
+    import os                                                                 module dot2_comb #(
+    import sys                                                                    parameter N          = 2,   // Vector length
+                                                                                  parameter W          = 8,   // Bit - width of each
+    class DotModule ( torch . nn . Module ) :                                            element ( signed )
+      def mm ( self , a , b ) :                                                   parameter ACC_W      = 32 ,   // Bit - width of
+        return torch . dot (a , b )                                                      accumulator
+                                                                                  parameter O_W = 8             // Bit - width of Output
+      def forward ( self , a , b ) :                                          )(
+        return self . mm (a , b )                                                 // Two signed input vectors , each containing N
+                                                                                         elements of W bits
+    model = DotModule ()                                                          input logic signed [N -1:0] [W -1:0] arg_0 ,
+                                                                                  input logic signed [N -1:0] [W -1:0] arg_1 ,
+    x = torch . randint ( low = -128 , high =128 , size =(2 ,) , dtype
+         = torch . int8 )                                                              // Signed output : dot product result ( sum of
+    y = torch . randint ( low = -128 , high =128 , size =(2 ,) , dtype                      element - wise products )
+         = torch . int8 )                                                              output logic signed [0:0][ W -1:0] out_0
+                                                                              );
+    m = fx . export_and_import ( model , x , y , output_type = "
+         linalg -on - tensors " , func_name = " dot " )                                // ===============================================
+                                                                                       // 1. Element - wise multiplications
+    current_script_path = os . path . abspath ( __file__ )                             // Each pair a [ i ] , b [ i ] is multiplied to produce a
+    current_script_dir = os . path . dirname (                                                2* W - bit product .
+         current_script_path )                                                         // ===============================================
+                                                                                       logic signed [N -1:0] [(2* W ) -1:0] prod ;
+    with open ( os . path . join ( current_script_dir , " dot . mlir " )
+         , "w") as f :                                                                 genvar i ;
+        f. write ( str ( m ) )                                                         generate
+                                                                                           for ( i = 0; i < N ; i = i + 1) begin : GEN_PROD
+                         Listing 15: dot.py                                                     assign prod [ i ] = $signed ( arg_0 [ i ]) *
+                                                                                                     $signed ( arg_1 [ i ]) ;
+This PyTorch model is lowered into the MLIR Affine dialect using                           end
+                                                                                       endgenerate
+the torch-mlir infrastructure combined with upstream MLIR tools.
+The resulting MLIR code (Listing 16) serves as the input specifica-                    // ===============================================
+tion for EqivFusion:                                                                   // 2. Summation of all products
+                                                                                       // This always block performs a combinational
+                                                                                             reduction ( sum )
+    // dot . mlir                                                                      // across all products . The result is stored in
+    module {                                                                                 sum_reg .
+      func . func @dot (% arg0 : memref <2 xi8 > , % arg1 : memref <2                  // ===============================================
+            xi8 >) -> memref < i8 > {                                                  integer k ;
+        % c0_i64 = arith . constant 0 : i64                                            logic signed [ ACC_W -1:0] sum_reg ;
+        % alloc = memref . alloc () { alignment = 64 : i64 } :
+               memref <2 xi8 >                                                         always @ (*) begin
+        affine . for % arg2 = 0 to 2 {                                                     sum_reg = '0; // Initialize accumulator to
+           %2 = affine . load % arg0 [% arg2 ] : memref <2 xi8 >                                 zero
+           %3 = affine . load % arg1 [% arg2 ] : memref <2 xi8 >                           for ( k = 0; k < N ; k = k + 1) begin
+           %4 = arith . muli %2 , %3 : i8                                                       // Sign - extend each 2* W - bit product to
+           affine . store %4 , % alloc [% arg2 ] : memref <2 xi8 >                                    ACC_W bits
+EquivFusion: Unifying Hardware Equivalence Checking from Algorithms to Netlists via MLIR
+
+
+                      // before adding , to prevent overflow and                                   ; // empty statement
+                           preserve sign .                                                     }
+                      sum_reg = sum_reg +                                                  }
+                          {{( ACC_W -(2* W ) ) { prod [ k ][(2* W ) -1]}} ,
+                                prod [ k ]};                                                                 Listing 18: cmos_cells.lib
+                end
+          end
+
+          // ===============================================                               // cmos_cells . v
+          // 3. Final output assignment                                                    module BUF (A , Y ) ;
+          // The dot product is simply the total accumulated                               input A ;
+                 sum .                                                                     output Y ;
+          // ===============================================                               assign Y = A ;
+          assign out_0 = sum_reg [ O_W -1:0];                                              endmodule
+
+    endmodule                                                                              module NOT (A , Y ) ;
+                                                                                           input A ;
+                                                                                           output Y ;
+                             Listing 17: dot.v                                             assign Y = ~ A ;
+                                                                                           endmodule
+To synthesize this design into a gate-level netlist, we utilize Yosys
+                                                                                           module NAND (A , B , Y ) ;
+with a standard cell library cmos_cells.lib(Listing 18) provided in                        input A , B ;
+the Yosys examples. The corresponding Verilog simulation model                             output Y ;
+for the cells is cmos_cells.v(Listing 19):                                                 assign Y = ~( A & B ) ;
+                                                                                           endmodule
+
+    // cmos_cells . lib                                                                    module NOR (A , B , Y ) ;
+    library ( demo ) {                                                                     input A , B ;
+      cell ( BUF ) {                                                                       output Y ;
+        area : 6;                                                                          assign Y = ~( A | B ) ;
+        pin (A) { direction : input ; }                                                    endmodule
+        pin (Y) { direction : output ;
+                      function : " A "; }                                                  module DFF (C , D , Q ) ;
+      }                                                                                    input C , D ;
+      cell ( NOT ) {                                                                       output reg Q ;
+        area : 3;                                                                          always @ ( posedge C )
+        pin (A) { direction : input ; }                                                             Q <= D ;
+        pin (Y) { direction : output ;                                                     endmodule
+                      function : "A '"; }
+      }                                                                                    module DFFSR (C , D , Q , S , R ) ;
+      cell ( NAND ) {                                                                      input C , D , S , R ;
+        area : 4;                                                                          output reg Q ;
+        pin (A) { direction : input ; }                                                    always @ ( posedge C , posedge S , posedge R )
+        pin (B) { direction : input ; }                                                             if ( S )
+        pin (Y) { direction : output ;                                                                         Q <= 1 ' b1 ;
+                     function : "( A * B ) '"; }                                                    else if ( R )
+      }                                                                                                        Q <= 1 ' b0 ;
+      cell ( NOR ) {                                                                                else
+        area : 4;                                                                                              Q <= D ;
+        pin (A) { direction : input ; }                                                    endmodule
+        pin (B) { direction : input ; }
+        pin (Y) { direction : output ;                                                                        Listing 19: cmos_cells.v
+                     function : "( A + B ) '"; }
+      }                                                                               The synthesis is performed by executing the following Yosys
+      cell ( DFF ) {
+        area : 18;
+                                                                                      passes(Listing 20):
+        ff (IQ , IQN ) { clocked_on : C ;
+                           next_state : D ; }                                              read_verilog - sv dot . v
+        pin (C) { direction : input ;                                                      hierarchy - check - top top
+                          clock : true ; }
+        pin (D) { direction : input ; }                                                    proc ; opt ; fsm ; opt ; memory ; opt
+        pin (Q) { direction : output ;
+                      function : " IQ "; }                                                 techmap ; opt
+      }
+      cell ( DFFSR ) {                                                                     dfflibmap - liberty cmos_cells . lib
+        area : 18;
+        ff (" IQ ", " IQN ") { clocked_on : C ;                                            abc - liberty cmos_cells . lib
+                           next_state : D ;
+                                preset : S ;                                               opt_clean
+                                 clear : R ; }
+        pin (C) { direction : input ;                                                      write_verilog netlist . v
+                          clock : true ; }
+        pin (D) { direction : input ; }
+        pin (Q) { direction : output ;
+                                                                                                   Listing 20: Yosys Passes to Synthesized Netlist
+                      function : " IQ "; }
+        pin (S) { direction : input ; }                                               This process generates the gate-level netlist (Listing 21). A truncated
+        pin (R) { direction : input ; }                                               snippet of the netlist is shown below:
+                                                                                                                           Jiaying Zhu et al.
+
+
+                                                                     The result UNSAT confirms functional equivalence under the 8-bit
+   // netlist .v
+   /* Generated by Yosys 0.53+98 ( git sha1 50 b63c648 , g ++        configuration.
+         13.3.0 -6 ubuntu2 ~24.04 - Og - fPIC ) */
+
+   (* dynports = 1 *)                                                A.4    Debugging
+   (* top = 1 *)
+   (* src = " ../../ verilog / dot2_8 / dot2 . v :1.1 -52.10 " *)    To ensure robustness and facilitate development, EqivFusion pro-
+   module dot2_comb ( arg_0 , arg_1 , out_0 ) ;                      vides a rigorous testing infrastructure and fine-grained debugging
+     wire _0000_ ;                                                   utilities:
+     wire _0001_ ;
+     wire _0002_ ;                                                   Continuous Integration (CI): A GitHub Actions pipeline enforces
+     wire _0003_ ;                                                   code stability by automatically validating build success and execut-
+     wire _0004_ ;
+     wire _0005_ ;
+                                                                     ing a comprehensive suite of integration tests on every pull request,
+     wire _0006_ ;                                                   preventing functional regression.
+     wire _0007_ ;                                                   equivfusion-hls: This utility isolates the HLS flow execution, en-
+     wire _0008_ ;
+     wire _0009_ ;                                                   abling developers to inspect the intermediate MLIR IR generated
+     wire _0010_ ;                                                   after each transformation pass for deep analysis of the lowering
+                                                                     process.
+      ......
+                                                                     equivfusion-opt: Modeled after mlir-opt, this tool allows for the
+      wire [31:0] sum_reg ;                                          isolated invocation of individual EquivFusion passes, facilitating
+      NOT _0852_ (
+         .A( arg_0 [8]) ,
+                                                                     targeted debugging and the development of custom optimization
+         .Y( _0307_ )                                                logic.
+      );
+      NOT _0853_ (
+         .A( arg_1 [15]) ,                                           B     Runtime Analysis
+         .Y( _0318_ )
+      );                                                             Table 1 details the execution time for each command in the verifi-
+      NAND _0854_ (                                                  cation workflows of the examples presented in Appendix A.3.
+         .A( arg_0 [0]) ,
+         .B( arg_1 [0]) ,
+         .Y( _0329_ )
+      );                                                                            Table 1: Execution Time(seconds)
+      NAND _0855_ (
+         .A( arg_0 [8]) ,
+         .B( arg_1 [8]) ,
+         .Y( _0340_ )                                                                      bitwuzla bitwuzla        kissat
+                                                                           Stage
+      );                                                                                      smt      btor2         aiger
+      ......                                                                Execution Time (UNSAT): Sort.scala vs Sort.cpp
+                                                                           set_port        0.000006   0.000006     0.000006
+        NOT _1710_ (
+        .A( _0840_ ) ,                                                     read_c          0.017226   0.013448     0.013090
+        .Y( _0841_ )                                                       read_firrtl     0.060061   0.073934     0.067827
+     );
+     NOR _1711_ (
+                                                                           equiv_miter     0.010399   0.008282     0.031100
+        .A( _0351_ ) ,                                                     solver_runner 47.54907     55.82388     45.67969
+        .B( _0841_ ) ,
+        .Y( out_0 [0])
+                                                                              Execution Time (SAT): Sort.scala vs Sort.cpp
+     );                                                                    set_port        0.000005   0.000006     0.000005
+     assign k = 32 ' d2 ;
+     assign sum_reg [7:0] = out_0 ;
+                                                                           read_c          0.013120   0.012417     0.012875
+   endmodule                                                               read_firrtl     0.055784   0.079103     0.052333
+                                                                           equiv_miter     0.006621   0.007322     0.027125
+                         Listing 21: netlist.v                             solver_runner 0.007440     0.013190     0.018456
+                                                                              Execution Time (UNSAT): Dot.py vs netlist.v
+Execution and Results: To verify the equivalence between the
+                                                                           read_c          0.003391   0.003289     0.003449
+generated MLIR specification and the synthesized netlist, the fol-
+                                                                           read_v          0.049022   0.049296     0.052890
+lowing commands(Listing 22) are executed in equiv_fusion:
+                                                                           equiv_miter     0.023631   0.013858     0.022719
+                                                                           solver_runner 2.776137     3.013583     1.800442
+   read_c - spec - top dot dot . mlir                                          Execution Time (SAT): Dot.py vs netlist.v
+   read_v - impl - top dot2_comb netlist . v cmos_cells . v
+   equiv_miter - specModule dot - implModule dot2_comb -                   read_c          0.003769   0.003429     0.005344
+        mitermode btor2 -o miter . btor2                                   read_v          0.251780   0.278213     0.262784
+   solver_runner -- solver bitwuzla -- inputfile miter .
+        btor2                                                              equiv_miter     0.058312   0.037827     0.066539
+                                                                           solver_runner 0.039862     0.041944     0.055321
+Listing 22: Commands to Run Pytorch v.s. Netlist Equivalence
+Checking
+EquivFusion: Unifying Hardware Equivalence Checking from Algorithms to Netlists via MLIR
+
+
+C     Synthesizable Subset and Constraints                                            Verification Results:
+For high-level languages like C/C++ and PyTorch, EqivFusion                                 • Dot64.scala vs Dot64.cpp
+targets a specific synthesizable subset conducive to High-Level                               The solver returns UNSAT, proving functional equivalence.
+Synthesis (HLS), with the following specific constraints:                                   • Dot64.scala vs Dot64_truncation.cpp
+Data Types: Support is limited to integer arithmetic and fixed-                               The solver returns SAT, indicating non-equivalence.
+width bit-vectors. Floating-point support is planned via future em-
+ulation library integration.
+                                                                                      E Future Directions
+Control Flow (Branching): Standard conditionals (e.g., if-else)
+are supported if statically resolvable or mappable to multiplexers.                   E.1 Intelligent Solver Orchestration
+Control Flow (Loops): Loop support is strictly limited to static                      Building on the foundational solver_runner module—which cur-
+affine for loops with compile-time determinable bounds and con-                       rently orchestrates Z3, Bitwuzla, and Kissat—future efforts will
+stant strides. Unstructured control flow (e.g., break, continue) is                   focus on evolving the orchestration engine from a static dispatcher
+prohibited to ensure deterministic unrolling.                                         into an adaptive, intelligent decision-making layer. We target three
+Memory & Pointers: Memory operations use statically allocated                         key enhancements:
+arrays. Pointers require fixed sizes and explicit indexing, and pointer               Expanded Verification Engine Integration: We aim to incorpo-
+reassignment within conditional scopes is prohibited to ensure                        rate a broader spectrum of domain-specific engines to cover diverse
+Static Single Assignment (SSA) consistency.                                           verification needs. This includes integrating ABC for optimized
+                                                                                      combinational equivalence checking and CVC5 for handling more
+D More Cases                                                                          complex theories.
+D.1 Dot64 (C++ v.s. Chisel)                                                           Adaptive Solver Selection and Configuration: Different solvers
+                                                                                      and configurations exhibit vastly different performance character-
+This case demonstrates the end-to-end EqivFusion workflow
+                                                                                      istics depending on the circuit structure (e.g., arithmetic-heavy vs.
+for verifying equivalence between a high-level algorithmic C++
+                                                                                      control-heavy). To optimize verification throughput, we plan to
+model and a Chisel design, using the 64-element dot product (dot64)
+                                                                                      implement automated selection mechanisms: Rule-Based Heuris-
+computation as a canonical benchmark.
+                                                                                      tics: Leveraging static analysis of the IR to extract circuit features
+Specification (Chisel): FIRRTL, derived from the Chisel de-
+                                                                                      (e.g., bit-width distribution, logic depth, operator types). Based on
+sign(Listing 23) via Chisel elaboration.
+                                                                                      these signatures, the system will apply expert rules to dispatch tasks
+    class Dot64 extends RawModule {
+                                                                                      (e.g., routing purely boolean logic to AIGER-based SAT solvers like
+        val arg _0 = IO ( Input ( Vec (64 , SInt (16. W ) ) ))                        Kissat, while directing complex word-level arithmetic to Bitwuzla).
+        val arg _1 = IO ( Input ( Vec (64 , SInt (16. W ) ) ))                        AI-Driven Optimization: We explore employing Machine Learn-
+        val out _0 = IO ( Output ( SInt (64. W ) ) )
+        var sum = 0. S (64. W )                                                       ing (ML) models, such as Graph Neural Networks (GNNs), to embed
+        for (i <- 0 until 64) {                                                       circuit netlists and predict the most efficient solver for a given in-
+             val product = arg _ 0( i ) * arg _ 1( i )                                stance. Furthermore, we intend to utilize Bayesian Optimization
+             sum = sum + product
+        }                                                                             or Reinforcement Learning to automatically tune solver hyperpa-
+        out _0 := sum                                                                 rameters (e.g., restart strategies, decision heuristics) dynamically,
+    }
+                                                                                      minimizing solving time without manual intervention.
+                        Listing 23: Dot64.scala                                       Parallel Portfolio Execution: Beyond sequential invocation, we
+                                                                                      will implement a parallel portfolio strategy. This involves launching
+Implementation (C++): MLIR, derived from the high-level C++                           multiple solvers (or the same solver with distinct random seeds/con-
+algorithm via Polygeist.                                                              figurations) concurrently on multi-core systems. The orchestration
+Dot64.cpp(Listing 24): Fully consistent with Chisel specification.                    layer will terminate all processes as soon as the fastest solver re-
+                                                                                      turns a result, thereby reducing the latency of the "straggler" effect
+    extern "C" int64_t Dot64 ( const int16_t (& arg_0 ) [64] ,                        in hard verification instances.
+         const int16_t (& arg_1 ) [64]) {
+        int64_t sum = 0;
+        for ( int i = 0; i < 64; ++ i ) {                                             E.2    Floating-Point Verification via Soft-Float
+            int32_t product = arg_0 [ i ] * arg_1 [ i ];
+            sum += product ;                                                                 Emulation
+        }
+        return sum ;                                                                  While the current iteration of EqivFusion focuses on integer arith-
+    }                                                                                 metic, extending verification capabilities to floating-point domains
+                                                                                      is a key objective. We propose integrating a canonical floating-point
+                         Listing 24: Dot64.cpp                                        emulation library (e.g., SoftFloat) to bridge this gap. The envisaged
+Dot64_truncation.cpp(Listing 25): Contains a bug: product trun-                       approach involves lowering high-level floating-point IR operations
+cation to 16 bits.                                                                    (e.g., arith.addf, arith.mulf) into function calls that invoke veri-
+                                                                                      fied software implementations of IEEE-754 compliant operators. By
+               int16_t product = arg_0 [ i ] * arg_1 [ i ];                           replacing native floating-point instructions with bit-precise integer
+                                                                                      logic from the emulation library, EqivFusion will enable rigorous
+                 Listing 25: Dot64_truncation.cpp                                     bit-level equivalence checking between algorithmic specifications
+                                                                        Jiaying Zhu et al.
+
+
+and hardware FPUs. This strategy effectively bypasses the complex-
+ity of floating-point theories, allowing standard bit-vector solvers
+to reason about floating-point semantics.
+
+E.3    Supporting Hand-Written Assumes and
+       Lemmas
+Although EqivFusion targets fully automated equivalence check-
+ing, the semantic gap between high-level algorithms and low-level
+RTL can sometimes exceed the capabilities of automatic infer-
+ence—particularly when dealing with complex loop unrolling, re-
+timing, or aggressive synthesis optimizations. To address these
+challenges, a promising future direction is to support user-guided
+verification through hand-written assumes and lemmas. Assumes
+define critical environmental constraints or input invariants (e.g.,
+valid control signal ranges or loop bounds) under which equiva-
+lence is expected to hold, effectively pruning the solver’s search
+space. Lemmas capture intermediate semantic properties, such as
+algorithmic invariants or correspondence points between pipeline
+stages. These can serve as "checkpoints" to guide the solver in state
+alignment.
+This proposed workflow draws inspiration from the methodology
+employed in Synopsys Hector [29]. Similar to Hector’s approach of
+leveraging user insights to decompose monolithic proofs, EqivFu-
+sion aims to translate these user-provided annotations into solver
+constraints and proof sub-goals. By incorporating verified lemmas
+to guide equivalence partitioning and cross-level state alignment,
+we seek to combine the scalability of automated solving with the
+precision of manual guidance, without altering the core verification
+pipeline.
+

@@ -1,0 +1,603 @@
+                                         Can Agents Design Better Chips with a Higher Level Abstraction?
+                                                                                                                     (Invited Paper)
+                                                                            Zijian Ding                                                                   Yang Zou
+                                                                             UCLA                                                                           UCLA
+                                                                      Los Angeles, CA, USA                                                          Los Angeles, CA, USA
+                                                                       bradyd@cs.ucla.edu                                                           willz0123@g.ucla.edu
+
+                                                                            Yizhou Sun                                                                   Jason Cong
+                                                                             UCLA                                                                          UCLA
+                                                                      Los Angeles, CA, USA                                                          Los Angeles, CA, USA
+arXiv:2609.21157v1 [cs.AI] 17 Sep 2026
+
+
+
+
+                                                                       yzsun@cs.ucla.edu                                                              cong@cs.ucla.edu
+
+                                         Abstract                                                                                chip design. LLM agents have been explored for hardware gener-
+                                         Large Language Model (LLM) agents are increasingly being ex-                            ation, debugging, verification and optimization [1, 10, 13, 17, 34],
+                                         plored for chip design, but most existing approaches operate di-                        and it is already applied in commercial design [16].
+                                         rectly at RTL. We ask whether agents can design better chips by                            However, RTL is not the only interface between an agent and the
+                                         leveraging higher-level abstractions. We compare Direct RTL De-                         hardware design process. It has been widely used in manual designs
+                                         sign, Agent-based HLS Design, Post-Compiler HLS Refinement,                             as it provides cycle-accurate specification. In contrast, High-Level
+                                         and Post-HLS RTL Refinement, and combine Agent-based HLS De-                            Synthesis (HLS) [7, 8] lets designers express computation in C/C++
+                                         sign with Post-HLS RTL Refinement as Agent-based HLS with RTL                           while delegating scheduling, pipelining, and RTL generation to a
+                                         Refinement (AHRR). We use FPGAs as a practical, easy-to-deploy                          compiler, and domain-specific HLS frameworks [2, 5, 24] raise the
+                                         platform for end-to-end evaluation, but note that the design-flow                       abstraction further by providing and optimizing parameterized ar-
+                                         tradeoffs we study are largely independent of the target technol-                       chitecture templates. Agents have begun to work at the HLS level as
+                                         ogy. Across a diverse 11-tasks benchmark suite, AHRR achieves                           well [19, 23, 35], but whether the abstraction itself helps an agent to
+                                         a 2.6× geometric-mean speedup over Direct RTL Design across                             produce a higher quality design is less clear. Direct RTL generation
+                                         our benchmark suite. Case studies show that HLS distills design                         gives the agent full control, whereas HLS and domain-specific com-
+                                         knowledge into abstractions that agents can leverage, while RTL                         pilers restrict the design space to a usually high-quality subset. The
+                                         refinement recovers lower-level optimization opportunities. To-                         two approaches can also be combined in multiple ways: (i) Direct
+                                         gether, these results make AHRR a promising workflow for agen-                          RTL Design, where an agent creates RTL directly, (ii) Agent-based
+                                         tic chip design. The code and evaluation artifacts are available at                     HLS Design, where an agent optimized HLS C/C++ code and then
+                                         https://github.com/ZijD/AHRR.                                                           relies on HLS tools to generate RTL, (iii) Post-HLS RTL Refinement,
+                                                                                                                                 where an agent further optimizes the HLS-generated RTL, and (iv)
+                                         CCS Concepts                                                                            Post-Compiler HLS Refinement, where a domain-specific compiler
+                                                                                                                                 first generates an HLS design that is further refined by an agent,
+                                         • Hardware → Electronic design automation.
+                                                                                                                                 with the resulting RTL serving as the input to flow (iii). We refer
+                                                                                                                                 to flows (ii)+(iii) as AHRR: Agent-based HLS with RTL Refinement
+                                         Keywords                                                                                (Figure 7), where the agent first designs at the HLS level and then
+                                         High-level synthesis, LLM agents, FPGA                                                  refines the generated RTL.
+                                         ACM Reference Format:                                                                      These alternatives points to a fundamental question: can agents
+                                         Zijian Ding, Yang Zou, Yizhou Sun, and Jason Cong. 2026. Can Agents                     design better chips when operating at a higher level of abstraction
+                                         Design Better Chips with a Higher Level Abstraction?: (Invited Paper). In               using HLS, and how?
+                                         IEEE/ACM International Conference on Computer-Aided Design (ICCAD ’26),                    Our contributions are:
+                                         November 08–12, 2026, San Jose, CA, USA. ACM, New York, NY, USA, 8 pages.
+                                         https://doi.org/10.1145/3831252.3847810                                                     • We systematically study LLM-based chip-design agents
+                                                                                                                                       across RTL, HLS, and compiler-assisted design flows.
+                                         1    Introduction                                                                           • We show our proposed AHRR outperform Direct RTL by
+                                         Recent advances in Large Language Models (LLMs) and LLM-based                                 2.6× geometric-mean.
+                                         coding agents have created growing interest in applying them to                             • We further study Post-Compiler HLS Refinement, show-
+                                                                                                                                       ing that agents can improve both HLS-generated RTL and
+                                                                                                                                       compiler-generated HLS.
+
+                                         This work is licensed under a Creative Commons Attribution 4.0 International License.     Evaluation across these design flows (Figure 1) show that agents
+                                         ICCAD ’26, San Jose, CA, USA                                                            can design better chips by leveraging HLS and domain-specific
+                                         © 2026 Copyright held by the owner/author(s).
+                                         ACM ISBN 979-8-4007-2873-0/2026/11                                                      HLS compilers that encode human design knowledge, combining
+                                         https://doi.org/10.1145/3831252.3847810                                                 machine and human intelligence.
+ICCAD ’26, November 08–12, 2026, San Jose, CA, USA                                                                            Zijian Ding, Yang Zou, Yizhou Sun, and Jason Cong
+
+
+       (i) Direct RTL Design         (ii) Agent-Based HLS Design       (iii) Post-HLS RTL Refinement                (iv) Post-Compiler HLS Refinement
+                        spec                                 spec                                                            spec
+                              (iv)                                  (ii)                                                             (i)
+
+                                                 HLS Agent                                                     RTL Agent
+                                                     writes or edits HLS C++                                        writes or edits Verilog
+
+                                                        round 1→2→…                                         (iii)      feedback
+                                         HLS C++                                                                    Verilog                                the routed design
+            Domain-specific                                                Vitis C synthesis                                         Vivado
+            HLS compiler                                                                                                          RTL sim + P&R            post_route.dcp
+
+
+        at the C++ level                                                                             at the RTL level
+       AutoSA's systolic array                       Rewriting StreamHLS's C++                     Multiply → lookup                   Multiply-add padded by HLS
+       latency estimated at C synthesis              tensors become rows + window                  its operand pinned to 57            narrowed back by the agent
+                                                                                                        4b
+                                                                                                                            10 b
+                                                                                                                        ×              operand A        27 → 8 b
+
+                                                                                                        = 57
+                                                                                                                                       operand B        18 → 8 b
+                                                                                                                                       product          45 → 16 b
+                                A                                                                     4b                    10 b
+                                                                                                               16 entries              sum              48 → 17 b
+                                     B                                                                          0 … 855
+                       C
+                                                     local arrays (BRAM): 405,024                  2⁴ enumerable products              bit-widths sized to the data
+                                                     2,890 in 7 arrays                             shorter critical path               in 384 instances
+          4 + 4 off-chip ports for A and B                                                (iv)                               (iii)                                 (ii)→(iii)
+          16 + 16 tile buffers for A and B           + 26 float line_buf0[2][456];                  + 13 case(din0[3:0])                   + 24 reg signed [15:0] m_reg;
+          256 PEs in a 16 × 16 mesh
+          256 drain buffers for C                     THROUGHPUT             3.4773×                 TIMING     -9.0%                       DSP    482 → 128     -73.4%
+                                                     the ratio is cycles × period                  path 4.199 → 3.821 ns               bought with LUT +23.6%
+
+Figure 1: The four design flows studied in this paper. In (i) Direct RTL Design, the agent writes RTL directly from the specification. In (ii)
+Agent-based HLS Design, the agent writes HLS C++ and Vitis HLS generates RTL. In (iii) Post-HLS RTL Refinement, the agent further refines
+HLS-generated RTL. In (iv) Post-Compiler HLS Refinement, a domain-specific compiler generates the initial HLS C++, which the agent further
+refines.
+
+2    Background                                                                                optimization objective, resource budget, interface requirements,
+HLS raises hardware design from RTL to C/C++ and reduces the                                   and submission protocol. In the RTL flow, the agent additionally
+verification burden [7, 8]. Most agentic chip-design work targets                              receives the required port specification and, for AXI-based tasks, a
+RTL [10, 13, 17, 22, 34], while recent work explores HLS for pragma                            provided AXI wrapper around the kernel.
+insertion, refactoring, and design-space exploration [6, 19, 23, 25,
+26, 35]. Domain-specific HLS compilers generate optimized archi-
+                                                                                                   Refinement from tool-generated designs. Flows (iii) and (iv) start
+tectures for particular computation patterns [2, 4, 5, 18, 24, 29–31].
+                                                                                               from an existing implementation rather than only the task spec-
+We use AutoSA and StreamHLS as starting points. Our agents fol-
+                                                                                               ification. In Post-Compiler HLS Refinement (iv), the agent starts
+low the standard iterative coding-agent loop [15, 21, 28], under a
+                                                                                               from HLS C++ generated by a domain-specific compiler, such as
+fixed round budget and a hidden testbench.
+                                                                                               AutoSA [24] or StreamHLS [2]. In Post-HLS RTL Refinement (iii),
+                                                                                               it starts from Verilog produced by Vitis HLS, either from an Agent-
+3    Methodology                                                                               based HLS design or a refined compiler-generated HLS design.
+In this section, we describe the common agent loop, the four design                            Apart from the starting artifact and abstraction level, the optimiza-
+flows in Figure 1, and the hidden testbench.                                                   tion loop and evaluation procedure remain unchanged.
+                                                                                                   Hidden testbench. The public testbench provides a single stimulus
+   Specification-driven design. In Direct RTL Design (i) and Agent-
+                                                                                               for local development, while correctness is evaluated with a hidden
+based HLS Design (ii), the agent starts from the same task speci-
+                                                                                               testbench containing broader inputs and specification-derived cor-
+fication, task package, and evaluation harness. The task package
+                                                                                               ner cases. We strengthen each testbench until the C++ reference
+includes a correct, unoptimized C++ implementation, one test stim-
+                                                                                               reaches 100% branch coverage, and additionally measure statement
+ulus, and a fixed interface contract. The agent then designs the ac-
+                                                                                               and branch coverage on the reference RTL implementation.
+celerator either directly in RTL or in HLS C++. Within each round,
+the agent has up to one hour to develop and submit a candidate
+design. The evaluation harness records correctness on the hidden
+testbench, simulated cycle count, post-route clock period, and re-                             4   Evaluation
+source utilization. We use the open-source coding agent pi [14]                                In this section, we evaluate how the abstraction level affects agentic
+without modification. The agent’s session is carried across rounds,                            chip design. We first compare Direct RTL Design and Agent-based
+and each round’s prompt reports the previous three rounds of eval-                             HLS Design to isolate the benefit of HLS. We then evaluate Post-HLS
+uation results. We keep the prompt minimal, specifying only the                                RTL Refinement and Post-Compiler HLS Refinement.
+Can Agents Design Better Chips with a Higher Level Abstraction?                                                             ICCAD ’26, November 08–12, 2026, San Jose, CA, USA
+
+
+Table 1: The 11-task benchmark suite spans LLM inference, agentic memory, robotics, and GEMM. Selected tasks use fixed-point arithmetic to
+avoid floating-point IP. Dynamic dimensions are preserved when possible, and some workloads are scaled down to reduce RTL simulation time.
+      Task                           Category                             Interface                   Arithmetic        Dynamic axis Scaled down
+      LLM1 llm_decode_      LLM decode attention over a KV                m_axi                       fixed             seq_len           no
+      attention_kv          cache [9]
+      LLM2 llm_norm_quant_  fused RMSNorm + quantize + INT8               m_axi                       mixed             seq_len           yes - 12 tokens
+      linear                linear [32]
+      GEM1 gemm_i8_512      dense INT8 GEMM, two variants: 3/12           m_axi                       fixed             none              no
+                            AXI
+      MEM1 mem_bm25_gather_ BM25 retrieval ranking over                   ap_memory                   fixed             none              no
+      score                 postings [20]
+      MEM2 mem_kv_page_     paged-KV [11] Prepare Memory stage            ap_memory                   fixed             seq_len           no
+      compact
+      MEM3 mem_lserve_page_ LServe-style page selection [27]              ap_memory                   fixed             none              no
+      select
+      ROB1 robo_nms_boxes   greedy non-maximum suppression                ap_memory                   fixed             num_boxes         no
+      ROB2 robo_pillar_     PointPillars pillar feature encoder [12]      ap_memory                   fixed             n_points          yes - coarser 0.25 m pillar
+      encoder
+      ROB3 robo_stereo_sad  stereo block matching, SAD                    ap_memory                   fixed             none              yes - IMG_W/IMG_H scaled
+                                                                                                                                          down
+      SHL1 streamhls_gemm    float32 GEMM, generated by                   ap_memory                   float             none              no
+                             StreamHLS [2]
+      SHL2 streamhls_dw_conv dw-conv generated by StreamHLS               ap_memory                   float             none              no
+
+             Table 2: Parameters fixed across experiments.                                       16
+                                                                                                      (a)                                                                HLS faster
+                                                                                                  8
+      Parameter              Value
+                                                                               speedup
+
+
+
+                                                                                                  4
+      device                 AMD Alveo U55C (xcu55c-fsvh2892-2L-e)                                                                  geomean 2.31×
+      toolchain              Vitis 2025.2, out of context (no shell)                              2
+      agents                 gemini-3.1-pro (high), gpt-5.6-sol (xhigh)                           1
+      maximum rounds         5
+                                                                                             1/2                                                                         RTL faster
+      agent round timeout    60 min
+      evaluation timeout     RTL sim 75 min, syn + PnR 90 min
+                                                                                                      (b)
+                                                                                  peak util. %
+
+
+
+
+      total timeout          10 h                                                                40
+      correctness check      C sim + RTL sim
+      clock target           3.33 ns                                                             20
+      achieved clock         max(target − WNS, target)
+      resource ceiling       60% of BRAM, DSP, FF, LUT, URAM                                      0
+                                                                                                        GEM1
+
+                                                                                                                 LLM1
+
+                                                                                                                          LLM2
+
+                                                                                                                                   MEM1
+
+                                                                                                                                           MEM2
+
+                                                                                                                                                    MEM3
+
+                                                                                                                                                              ROB1
+
+                                                                                                                                                                      ROB2
+
+                                                                                                                                                                             ROB3
+4.1     Experimental Setup
+We run Gemini 3.1 Pro at high reasoning effort and GPT-5.6-sol at                                              Gemini          all rounds invalid          HLS peak util.
+                                                                                                               GPT             equal (1.0x)                RTL peak util.
+extra-high effort under the same pi harness with every parameter
+fixed (Table 2).                                                                  Figure 2: Performance and resource comparison of Agent-based
+   A design is valid if it passes the hidden testbench, routes success-           HLS Design and Direct RTL Design. With HLS, state-of-the-art agents
+fully, and stays within the resource ceiling. We compute execution                achieve a 2.31× geometric-mean speedup over direct RTL design.
+time as the simulated cycle count multiplied by the maximum of
+the post-route clock period and the target clock period. All reported             4.3                 Agent-based HLS vs. Direct RTL
+speedups are measured relative to execution time on the same task.
+                                                                                We first isolate the effect of abstraction by giving the same agent
+Each experiment runs once. Table 1 lists the eleven tasks. For GEM1,
+                                                                                the same task specification and asking it to design in either RTL or
+we have two variants, one with naive sequential design with 3 AXI
+                                                                                HLS, corresponding to flows (i) and (ii).
+masters (A,B,C) for RTL v.s. HLS comparison, and the other with
+                                                                                   With the HLS tool available, the agent can express parallelism
+generated by AutoSA with 12 AXI masters.
+                                                                                through loop transformations and pragmas. In RTL, the same agent
+                                                                                must realize these structures explicitly and often produces a nar-
+4.2     Overview: Design-Flow Comparison                                        rower datapath. This demonstrates that HLS tools carry distilled
+Table 3 compares the specification-driven workflows. Agent-based                design knowledge that agents can leverage. We provide a detailed
+HLS Design achieves a 2.31× geometric-mean speedup over Direct                  case study in Figure 4.
+RTL Design. Extending it with Post-HLS RTL Refinement to form                      Direct RTL Design may still win when the design is small. The
+AHRR increases the speedup to 2.62×. We separately evaluate Post-               two cases where RTL outperforms HLS are both on small kernels,
+Compiler HLS Refinement in Section 4.5.                                         ROB1 and ROB3, and by 1.78× and 1.85× respectively. When the
+ICCAD ’26, November 08–12, 2026, San Jose, CA, USA                                                             Zijian Ding, Yang Zou, Yizhou Sun, and Jason Cong
+
+
+Table 3: Comparison of the specification-driven design workflows. Speedups are relative to Direct RTL Design on the same task and model.
+Geometric means include only pairs with a valid Direct RTL baseline; 𝑛 denotes the number of included pairs. AHRR has 𝑛 = 13 because
+Post-HLS RTL Refinement was not evaluated on the two GEM1 (3 AXI) cases.
+                                                                                                                      (ii)→(iii)
+                                                     (i) Direct RTL Design      (ii) Agent-based HLS Design             AHRR
+                     Task              Model               ms       speedup               ms       speedup             ms          speedup
+                                       gemini             2.19        1.00×              0.40        5.43×               –              –
+                     GEM1 (3 AXI)
+                                       gpt                1.31        1.00×              0.55        2.40×               –              –
+                                       gemini             1.29        1.00×              0.43        3.02×            0.43           3.02×
+                     LLM1
+                                       gpt                2.54        1.00×              0.47        5.37×            0.43           5.87×
+                                       gemini                ×                           0.20            –            0.20               –
+                     LLM2
+                                       gpt                1.23        1.00×              0.21        6.00×            0.21           6.00×
+                                       gemini                ×                           7.44            –            7.44               –
+                     MEM1
+                                       gpt                5.26        1.00×              5.27        1.00×            5.25           1.00×
+                                       gemini                ×                           0.37            –            0.37               –
+                     MEM2
+                                       gpt                0.65        1.00×              0.37        1.75×            0.32           2.02×
+                                       gemini             3.62        1.00×              3.50        1.03×            3.50           1.03×
+                     MEM3
+                                       gpt                3.50        1.00×              3.50        1.00×            3.50           1.00×
+                                       gemini             6.16        1.00×              0.50       12.35×            0.45          13.82×
+                     ROB1
+                                       gpt                0.30        1.00×              0.53        0.56×            0.33           0.90×
+                                       gemini            35.38        1.00×              6.37        5.56×            6.22           5.69×
+                     ROB2
+                                       gpt                9.22        1.00×              2.61        3.53×            2.20           4.19×
+                                       gemini             0.02        1.00×              0.01        1.73×            0.01           1.95×
+                     ROB3
+                                       gpt                0.01        1.00×              0.01        0.54×            0.00           2.09×
+                                       geo. mean                 1.00× (𝑛=15)                   2.31× (𝑛=15)                 2.62× (𝑛=13)
+
+kernel state fits in registers, the RTL flow can place it there directly,          Table 4: Post-Compiler HLS Refinement relative to the domain-
+while HLS can only express the intent through binding pragmas.                     specific compiler baseline, reported as Gemini / GPT. We use
+                                                                                   StreamHLS for SHL1/SHL2 and AutoSA for GEM1.
+We also note that we use naive agent for both Agent-based HLS
+Design and Direct RTL Design, and a simple prompt update may                                                              SHL1               SHL2     GEM1
+significantly improve/degrade performance on both sides.                            DS-compiler                        StreamHLS       StreamHLS      AutoSA
+   We next ask whether the agent can combine both advantages by                     Compiler baseline                       1.0             1.0          1.0
+refining the HLS-generated RTL.                                                     Post-Compiler HLS Refinement         1.0 / 1.0       3.3 / 1.7    1.3 / 1.2
+
+                                                                                   complete rewrite, where the agent discards the HLS-generated RTL
+4.4     Post-HLS RTL Refinement                                                    and writes a new implementation.
+We next apply Post-HLS RTL Refinement to the Verilog generated
+from the best Agent-based HLS design. The agent continues opti-                    4.5     Post-Compiler HLS Refinement
+mization directly at the RTL level.                                                We finally study a stronger starting point, where a domain-specific
+   Across the sixteen valid cases, Post-HLS RTL Refinement                         compiler first generates the HLS design and the agent refines
+improves performance by 1.17× geometric mean over its HLS-                         the generated C++. Table 4 reports the results. On SHL2, Gemini
+generated RTL starting point.                                                      and GPT improve StreamHLS by 3.3× and 1.7×. On GEM1, both
+   Figure 3 isolates the effect of Post-HLS RTL Refinement, showing                improve AutoSA by 1.3× and 1.2× while changing the cycle count
+the per-round progress of each agent. We use throughput/latency                    by less than 2%, with the gains coming from improved timing.
+as the primary objective and resource usage as the secondary ob-                   Gemini changes storage bindings (”bind_storage type=ram_2p
+jective. On LLM1, MEM1/2/3, and ROB2, agents make incremental                      impl=lutram“) and FIFO depths (2->4), while GPT restructures
+improvements over the HLS-generated RTL. On ROB1 and ROB3,                         control and the PE datapath. In both cases, the agents incrementally
+the agents achieve 2-4× speedups through complete rewrites, con-                   improve an already optimized compiler-generated HLS design,
+sistent with the results in Figure 2. On LLM2 and MEM3, GPT and                    showing that useful optimization opportunities remain after
+Gemini also substantially reduce resource usage with only a few                    compiler optimization.
+lines of RTL edits, which we examine in Section 5.3.                                  For SHL1, neither agent improves upon the compiler-generated
+   Most successful rounds make local edits rather than large                       design. This is not necessarily an intrinsic limitation of the agents.
+rewrites, and these edits usually change the cycle count by less                   The initial compiler-generated design already requires simulation
+than 1.15×. Every larger latency improvement comes from a                          time close to our timeout limit, leaving little room for iterative
+Can Agents Design Better Chips with a Higher Level Abstraction?                                                        ICCAD ’26, November 08–12, 2026, San Jose, CA, USA
+
+
+
+                                      LLM1                     LLM2                 MEM1                          MEM2                        MEM3
+                                  1.1x                      1.0x                1.1x                          1.2x                       1.2x
+                            4x
+             improvement
+                                  1.0x                      1.0x                1.0x                          1.0x                       1.1x
+                            2x
+
+                            1x
+
+                           0.5x
+
+                                  1   2   3   4   5        1   2   3   4   5    1   2    3     4    5       1    2     3   4     5     1     2     3     4    5
+
+                                      ROB1                     ROB2                 ROB3                             SHL1                      SHL2
+                                  1.6x                      1.2x                3.8x                          1.0x                       1.1x
+                            4x
+             improvement
+
+
+
+
+                                  1.1x                      1.0x                1.1x                          1.0x                       1.0x
+                            2x
+
+                            1x
+
+                           0.5x
+
+                                  1   2   3   4   5        1   2   3   4   5    1   2    3     4    5       1    2     3   4     5     1     2     3     4    5
+                                                                                round
+
+                                  GPT                 throughput, best so far           DSP saving, per round                      best DSP saving
+                                  Gemini              LUT saving, per round             best LUT saving                            round invalid
+
+Figure 3: Per-round progress of Post-HLS RTL Refinement, normalized to the HLS-generated RTL that seeds each experiment. All axes are
+oriented so that higher is better. LUT and DSP savings are shown alongside speedup to capture the tradeoff between area and performance. We
+also include SHL1/SHL2 to illustrate that Post-HLS RTL Refinement becomes challenging when simulation time is long.
+
+exploration. A better evaluation harness could use HLS latency esti-                         Task ROB1 robo_nms_boxes greedy non-maximum suppression
+mates during optimization and reserve full simulation for validation,                        with HLS (C++)                             across six tasks
+which we leave to future work.                                                                 123 #pragma HLS ARRAY_PARTITION          weaker model over stronger model
+                                                                                                       variable=tree complete                       directly RTL 0.40x
+                                                                                                76 #pragma HLS PIPELINE II=1
+                                                                                                                                        GEM1
+5     Case Study                                                                                                 256 lanes
+                                                                                                                                        LLM1
+                                                                                                                 256 banks
+In this section, we examine the design and agent decisions that                                                  from one pragma       MEM3
+                                                                                             127K cycles 118K LUTs
+most clearly reveal the role of high-level abstractions in agentic                           directly RTL (Verilog)
+                                                                                                                                        ROB1
+
+chip design. We first show how Agent-based HLS Design can scale                                                                         ROB2
+                                                                                                98 logic [29:0] k_lvl0 [0:31];
+                                                                                                                                        ROB3
+designs efficiently, illustrating how abstractions expose useful de-                                    32 lanes
+sign knowledge. We then show that compilers translating these                                           8-wide sweep                             0.05x    0.25x    1x 2x
+                                                                                                        15 stages                                            with HLS 0.95x
+abstractions can still leave inefficiencies that agents can identify                         1.86M cycles 5,454 LUTs                    squares directly RTL, circles with HLS
+and improve. Finally, we examine how Post-HLS RTL Refinement
+can improve timing and area beneath the HLS-generated design.                            Figure 4: Abstractions distill design knowledge for agents. On the
+                                                                                         left, the same agent implements ROB1 through HLS and direct RTL
+                                                                                         Design. The HLS design uses two pragmas to produce 256-way par-
+5.1     High Level Abstractions Distill Design                                           allelism, while the direct RTL design achieves only 32/8-way paral-
+        Knowledge for Agent                                                              lelism despite requiring more Verilog than HLS C++. On the right,
+Figure 4 shows ROB1, greedy non-maximum suppression. Object                              across six tasks, the weaker model nearly matches the stronger
+                                                                                         model when both operate through HLS.
+detectors often produce multiple high-scoring, overlapping candi-
+date boxes for the same object. Non-maximum suppression (NMS)
+reduces these duplicates by repeatedly selecting the highest-scoring                    at one iteration per cycle, and Vitis HLS supplied what the re-
+remaining box and suppressing candidates whose intersection-over-                       quest implies: a 256-port read, a log-depth comparison tree and
+union (IoU) with it exceeds a threshold [3]. ROB1 applies greedy                        the pipeline registers between its levels, in 43914 lines of Verilog.
+NMS to up to 8192 candidate boxes, keeps at most 512, and uses a                        The same agent writing Verilog directly built a 32-lane argmax and
+50% IoU threshold. For each retained box, the design performs an                        an 8-lane suppression sweep in 378 lines and 15 pipeline stages,
+argmax pass to select the next box and a suppression pass to remove                     reading one 512-bit word per cycle from the memory port. Its
+overlapping candidates. This requires roughly 2𝐾𝑁 box visits for 𝐾                      design runs 1.86M cycles against 127K, with 5454 LUTs against
+retained boxes among 𝑁 candidates, making the number of boxes                           HLS-generated RTL’s 118K. The right panel of Figure 4 shows
+processed per cycle the main latency bottleneck.                                        the same effect across models: on the six tasks where all 4 pairs
+   With HLS, the agent asked for that degree of parallelism in one                      of (GPT/Gemini)x(HLS/RTL) succeed, the weaker model reaches
+pragma each, an ARRAY_PARTITION into 256 banks and a PIPELINE                           0.40× the speedup of the stronger with direct RTL and 0.95× with
+ICCAD ’26, November 08–12, 2026, San Jose, CA, USA                                                                       Zijian Ding, Yang Zou, Yizhou Sun, and Jason Cong
+
+
+HLS. This demonstrate that HLS simplify the effort of design opti-                  post-HLS RTL optimization two edits                                  what the agent added
+
+mization.                                                                           resource Task MEM3, Gemini                      timing Task ROB1, GPT
+                                                                                    HLS-generated                                   HLS-generated
+5.2     Agents Recover Inefficiencies Left by                                            q
+                                                                                                              >                          w
+                                                                                                     ×                                               ×           ≪1
+        Compiler Heuristics                                                             pmin                                  Σ          h
+                                                                                        pmax         ×                                                                 <
+                                                                                                                                       area a
+                                                                                                                                                     +       −
+                                                                                                                                       area b
+   StreamHLS        HLS C++        Vitis HLS          Verilog    agent edits
+                                                                                    after the edit                                  after the edit
+                                                                                         q                                               w       ×3
+  post-compiler HLS optimization         post-HLS RTL optimization                                                                                       ×
+                                                                                        pmin                      ×       Σ              h
+                                                                                        pmax                                                                           <
+                                          4b                                                                                           area a
+                                                     10 b   4b
+                                                                    16     10 b                          sign bit of q                               +
+                                                                                                                                       area b
+                                                ×                entries
+                                         = 57
+                                                                                    DSP 64 → 32 2.0× cycles -0.02%                  clock 3.60 → 3.31 ns 1.09×
+  405K floats → 1842                     × by 57 → 16-entry table                   LUT 4,868 → 2,228 2.2×                          LUT 50K → 48.1K 1.04×
+  cycles 540K → 209K -61%                period 4.20 → 3.82 ns -9%
+  BRAM 224 → 2                           cycles unchanged                         Figure 6: Agents optimize timing and area beneath the HLS schedule:
+                                                                                  on MEM3, moving the min/max selection before multiplication cuts
+Figure 5: Agents recover inefficiencies left by compiler heuristics.              DSP usage and cuts LUTs by 2.2× without changing the cycle count.
+The StreamHLS design passes through Post-Compiler HLS Refine-                     On ROB1, rewriting the comparison removes a subtractor from the
+ment and Post-HLS RTL Refinement. At HLS level, Four whole ten-                   critical path and reduces the clock period from 3.60 to 3.31 ns.
+sors are rewritten to two rows and a window, reducing cycle count
+by 61%. At RTL level, a multiplier with a pinned operand becomes                  whether min or max should be used, and moves this selection before
+a lookup table, reducing the clock period by 9% at unchanged cycle                the multiplication. This reduces the design to one multiplier per
+count.                                                                            element, cutting DSP usage from 64 to 32 and LUT usage from
+                                                                                  4,868 to 2,228, while keeping the cycle count nearly unchanged.
+   Figure 5 follows the SHL2 design through Post-Compiler HLS                     The clock period also improves from 3.14 to 2.83 ns.
+Refinement (iv) and Post-HLS RTL Refinement (iii). StreamHLS                         On ROB1, the generated RTL implements the 50% intersection-
+generates four local arrays totaling 405K floating-point values and               over-union comparison as union < 2 · intersection, where union =
+adds an extra stage to fill a padded copy before the convolution                  𝑎 +𝑏 −intersection. This places a multiplier, a 33-bit subtractor, and a
+reads it. This illustrates a common limitation of source-to-source                comparator on the critical path. GPT instead rewrites the equivalent
+compilers: even when the abstraction points optimization in the                   condition as 𝑎 + 𝑏 < 3 · intersection, removing the subtractor from
+right direction, code generation still relies on fixed heuristics that            the path. The clock period improves from 3.60 to 3.31 ns, meeting
+may not generalize across designs.                                                the 3.33 ns target, with the same cycle count and 4% fewer LUTs.
+   This is where agents can complement compiler automation. With                     These examples show another useful division of optimization.
+Post-Compiler HLS Refinement, the agent kept two rows of line                     HLS captures the high-level computation and generates a com-
+buffer and a 3×3 window, 1842 floating points in all, and deleted                 plete implementation, while the agent can inspect the resulting
+the padding stage. The cycle count fell from 539726 to 209297 and                 RTL and recover case-specific opportunities in resource mapping,
+the block RAM from 224 to 2.                                                      arithmetic structure, and timing that only become explicit after RTL
+   The same design also benefits from Post-HLS RTL Refinement.                    generation.
+The agent identifies two multiplier modules whose second operands
+are already constant in the generated RTL and replaces them with                  5.4     Recommended Flow
+lookup tables. The clock period drops from 4.20 to 3.82 ns with no                Our results suggest combining Agent-based HLS Design with Post-
+change in cycle count.                                                            HLS RTL Refinement as a promising flow for agentic chip design,
+   This case illustrates an ideal division of optimization, where                 which means that starting starting with a design specification in
+compilers and higher-level abstractions make the “giant steps” and                natural language or some high-level executable language, an agent
+agents recover case-specific “baby steps” with surgical precision.                generates optimized HLS C/C++ code, and the further inspects the
+                                                                                  generated RTL code by an HLS tool for further refinement at the
+5.3     Agents optimize timing and area beneath                                   RTL level. We name it the AHRR Flow. Figure 7 illustrates the AHRR
+        the HLS schedule                                                          flow.
+Figure 6 traces two designs through Post-HLS RTL Refinement (iii).                   The key strength of AHRR is its combination of architectural
+At the HLS level, both computations are expressed compactly, but                  leverage from HLS and cycle-accurate control at RTL. At the HLS
+the generated RTL exposes lower-level implementation choices that                 level, the agent can efficiently explore broad architectural transfor-
+the agent can further improve.                                                    mations through compact C/C++ changes and compiler directives.
+   On MEM3, the HLS design computes max(𝑞 · min, 𝑞 · max) for                     After RTL generation, the same agent can inspect the generated
+each of 32 vector elements. Vitis HLS implements this with two                    implementation and further refine timing, storage, and datapath de-
+multipliers per element and selects the larger product, using 64                  cisions that only become explicit at the lower level. These two stages
+DSPs in total. Gemini observes that the sign of 𝑞 alone determines                are complementary: Agent-based HLS Design already achieves a
+Can Agents Design Better Chips with a Higher Level Abstraction?                                                ICCAD ’26, November 08–12, 2026, San Jose, CA, USA
+
+
+    design spec
+    natural language or a high-level programming language
+                                                                                2026 [16]. No details on the design flow has been released yet, but
+                HLS C++              Verilog                                    it is an exciting development.
+                           Vitis                                     Vivado
+     HLS Agent                               RTL Agent                          Acknowledgments
+                       C synthesis                                sim + P&R
+                                                                                This work was partially supported by NSF grants DGE-2034835,
+                                                                                SRC JUMP 2.0 PRISM Center, Google, Jane Street, and the CDSC
+                                                 feedback                       industrial partners (https://cdsc.ucla.edu/partners/). The authors
+             round 1→2→…
+                                                            the routed design
+                                                              post_route.dcp
+                                                                                thank AMD/Xilinx for HACC equipment donation and HPCfund
+                                                                                cluster access. J. Cong has a financial interest in AMD and Google.
+               Figure 7: The proposed AHRR workflow.
+                                                                                References
+2.31× geometric-mean speedup over Direct RTL Design, while sub-                  [1] Yunsheng Bai, Ghaith Bany Hamad, Chia-Tung Ho, Syed Suhaib, and Haoxing
+sequent RTL refinement increases the speedup to 2.62×. This ability                  Ren. 2025. FVDebug: An LLM-Driven Debugging Assistant for Automated Root
+                                                                                     Cause Analysis of Formal Verification Failures. arXiv preprint arXiv:2510.15906
+to operate effectively on both sides of the HLS compiler boundary                    (2025).
+makes AHRR particularly promising for agentic chip design.                       [2] Suhail Basalama and Jason Cong. 2025. Stream-HLS: Towards Automatic Dataflow
+                                                                                     Acceleration. arXiv e-prints (2025), arXiv–2501.
+                                                                                 [3] Navaneeth Bodla, Bharat Singh, Rama Chellappa, and Larry S Davis. 2017. Soft-
+                                                                                     NMS—Improving object detection with one line of code. In 2017 IEEE international
+6      Conclusion                                                                    conference on computer vision (ICCV). IEEE, 5562–5570.
+                                                                                 [4] Hongzheng Chen, Niansong Zhang, Shaojie Xiang, Zhichen Zeng, Mengjia Dai,
+In this study, through extensive evaluation using the latest commer-                 and Zhiru Zhang. 2024. Allo: A programming model for composable accelerator
+                                                                                     design. Proceedings of the ACM on Programming Languages 8, PLDI (2024), 593–
+cial AI agents in conjunction with state-of-the-art HLS tools, we                    620.
+conclude that the AHRR flow proposed in the preceding section is                 [5] Yuze Chi, Jason Cong, Peng Wei, and Peipei Zhou. 2018. SODA: Stencil with
+particularly promising for high-quality RTL design generation. The                   optimized dataflow architecture. In Proceedings of the International Conference on
+                                                                                     Computer-Aided Design. 1–8.
+key strength of this approach is its combination of machine intel-               [6] Luca Collini, Siddharth Garg, and Ramesh Karri. 2024. C2HLSC: Can LLMs Bridge
+ligence, embodied in frontier AI models, and human intelligence,                     the Software-to-Hardware Design Gap? arXiv preprint arXiv:2406.09233 (2024).
+embodied in HLS and domain-specific compilers. HLS provides a                    [7] Jason Cong, Jason Lau, Gai Liu, Stephen Neuendorffer, Peichen Pan, Kees Vissers,
+                                                                                     and Zhiru Zhang. 2022. FPGA HLS today: successes, challenges, and opportunities.
+correct-by-construction mechanism for bridging the gap between                       ACM Transactions on Reconfigurable Technology and Systems (TRETS) 15, 4 (2022),
+behavioral specifications expressed in C/C++ or other high-level                     1–42.
+                                                                                 [8] Jason Cong, Bin Liu, Stephen Neuendorffer, Juanjo Noguera, Kees Vissers, and
+languages and the cycle-accurate implementations required for                        Zhiru Zhang. 2011. High-level synthesis for FPGAs: From prototyping to de-
+RTL designs. Meanwhile, today’s coding agents have demonstrated                      ployment. IEEE Transactions on Computer-Aided Design of Integrated Circuits and
+remarkable capabilities in high-level programming, leveraging the                    Systems 30, 4 (2011), 473–491.
+                                                                                 [9] Aaron Grattafiori, Abhimanyu Dubey, Abhinav Jauhri, et al. 2024. The Llama 3
+vast amount of software code represented in their training data, as                  Herd of Models. arXiv:2407.21783 [cs.AI] https://arxiv.org/abs/2407.21783
+well as an impressive ability to understand and refine RTL generated            [10] Chia-Tung Ho, Haoxing Ren, and Brucek Khailany. 2024. Verilogcoder: Au-
+by HLS compilers. The combination of these complementary capa-                       tonomous verilog coding agents with graph-based planning and abstract syntax
+                                                                                     tree (AST)-based waveform tracing tool. arXiv preprint arXiv:2408.08927 (2024).
+bilities makes the AHRR flow particularly powerful in the agentic               [11] Woosuk Kwon, Zhuohan Li, Siyuan Zhuang, Ying Sheng, Lianmin Zheng,
+era.                                                                                 Cody Hao Yu, Joseph E. Gonzalez, Hao Zhang, and Ion Stoica. 2023. Efficient
+                                                                                     Memory Management for Large Language Model Serving with PagedAttention.
+   It is worth noting that, despite the significant productivity gains               arXiv:2309.06180 [cs.LG] https://arxiv.org/abs/2309.06180
+offered by HLS, HLS-based design methodologies have historically                [12] Alex H. Lang, Sourabh Vora, Holger Caesar, Lubing Zhou, Jiong Yang, and Oscar
+seen limited adoption, due in part to two barriers: (i) the inertia                  Beijbom. 2019. PointPillars: Fast Encoders for Object Detection from Point Clouds.
+                                                                                     arXiv:1812.05784 [cs.LG] https://arxiv.org/abs/1812.05784
+of existing RTL-based design practices, which makes designers                   [13] Mingjie Liu, Nathaniel Pinckney, Brucek Khailany, and Haoxing Ren. 2023.
+reluctant to adopt a new methodology, and (ii) the difficulty for                    VerilogEval: Evaluating Large Language Models for Verilog Code Generation.
+human designers to read and understand HLS-generated RTL when                        arXiv:2309.07544 [cs.LG] https://arxiv.org/abs/2309.07544
+                                                                                [14] Mario Zechner and contributors. 2026. pi: AI agent toolkit: unified LLM API, agent
+cycle-accurate modifications are required. AI agents can overcome                    loop, TUI, coding agent CLI. https://github.com/badlogic/pi-mono. Accessed
+both barriers. Unlike human designers, agents can readily explore                    2026-09-03. Page title as fetched: GitHub - earendil-works/pi: AI agent toolkit:
+                                                                                     unified LLM API, agent loop, TUI, coding agent CLI - GitHub.
+and adopt HLS-based methodologies when they produce better re-                  [15] Alexander Novikov, Ngân Vũ, Marvin Eisenberger, Emilien Dupont, Po-Sen
+sults, without being constrained by the inertia of established design                Huang, Adam Zsolt Wagner, Sergey Shirobokov, Borislav Kozlovskii, Francisco JR
+practices. Moreover, agents can effectively understand and further                   Ruiz, Abbas Mehrabian, et al. 2025. Alphaevolve: A coding agent for scientific
+                                                                                     and algorithmic discovery. arXiv preprint arXiv:2506.13131 (2025).
+refine the RTL generated by HLS tools when low-level control is                 [16] OpenAI. 2026. OpenAI Jalapeño. https://openai.com/index/jalapeno-first-
+necessary. We therefore expect agents to substantially accelerate                    results/.
+the adoption of HLS and other high-level design methodologies.                  [17] Nathaniel Pinckney, Chenhui Deng, Chia-Tung Ho, Yun-Da Tsai, Mingjie Liu,
+                                                                                     Wenfei Zhou, Brucek Khailany, and Haoxing Ren. 2025. Comprehensive Verilog
+More broadly, our results suggest a promising paradigm for chip                      design problems: A next-generation benchmark dataset for evaluating large
+design: agents can design better chips by leveraging tools that                      language models and agents on rtl design and verification. arXiv preprint
+                                                                                     arXiv:2506.14074 (2025).
+operate at higher levels of abstraction. A similar view was also                [18] Stéphane Pouget, Michael Lo, Louis-Noël Pouchet, and Jason Cong. 2025. Holistic
+expressed in a recent position paper [33].                                           Optimization Framework for FPGA Accelerators. ACM Transactions on Design
+   As we completed this study, it is encouraging to see that AI agent                Automation of Electronic Systems 31, 1 (2025), 1–37.
+                                                                                [19] Neha Prakriya, Zijian Ding, Yizhou Sun, and Jason Cong. 2025. LIFT: LLM-
++ HLS design is being adopted by some major industry players, such                   based pragma insertion for HLS via GNN supervised fine-tuning. arXiv preprint
+as the Jalapeño chip designed by OpenAI and announced in August                      arXiv:2504.21187 (2025).
+ICCAD ’26, November 08–12, 2026, San Jose, CA, USA                                       Zijian Ding, Yang Zou, Yizhou Sun, and Jason Cong
+
+
+[20] Stephen Robertson and Hugo Zaragoza. 2009. The probabilistic relevance frame-
+     work: BM25 and beyond. Foundations and trends® in information retrieval 4, 1-2
+     (2009), 1–174.
+[21] Noah Shinn, Federico Cassano, Ashwin Gopinath, Karthik Narasimhan, and
+     Shunyu Yao. 2024. Reflexion: Language agents with verbal reinforcement learning.
+     Advances in Neural Information Processing Systems 36 (2024).
+[22] Shailja Thakur, Baleegh Ahmad, Hammond Pearce, Benjamin Tan, Brendan Dolan-
+     Gavitt, Ramesh Karri, and Siddharth Garg. 2024. Verigen: A large language model
+     for verilog code generation. ACM Transactions on Design Automation of Electronic
+     Systems 29, 3 (2024), 1–31.
+[23] Hanyu Wang, Xinrui Wu, Zijian Ding, Su Zheng, Chengyue Wang, Neha Prakriya,
+     Tony Nowatzki, Yizhou Sun, and Jason Cong. 2025. LLM-DSE: Searching Accel-
+     erator Parameters with LLM Agents. arXiv preprint arXiv:2505.12188 (2025).
+[24] Jie Wang, Licheng Guo, and Jason Cong. 2021. AutoSA: A polyhedral compiler for
+     high-performance systolic arrays on FPGA. In The 2021 ACM/SIGDA International
+     Symposium on Field-Programmable Gate Arrays. 93–104.
+[25] Chenwei Xiong, Cheng Liu, Huawei Li, and Xiaowei Li. 2024. HLSPilot: LLM-
+     based High-Level Synthesis. arXiv:2408.06810 [cs.AR] https://arxiv.org/abs/2408.
+     06810
+[26] Kangwei Xu, Grace Li Zhang, Xunzhao Yin, Cheng Zhuo, Ulf Schlichtmann,
+     and Bing Li. 2025. HLSRewriter: Efficient Refactoring and Optimization of
+     C/C++ Code with LLMs for High-Level Synthesis. ACM Transactions on Design
+     Automation of Electronic Systems (2025).
+[27] Shang Yang, Junxian Guo, Haotian Tang, Qinghao Hu, Guangxuan Xiao, Jiaming
+     Tang, Yujun Lin, Zhijian Liu, Yao Lu, and Song Han. 2025. LServe: Efficient Long-
+     sequence LLM Serving with Unified Sparse Attention. arXiv:2502.14866 [cs.CL]
+     https://arxiv.org/abs/2502.14866
+[28] Shunyu Yao, Jeffrey Zhao, Dian Yu, Nan Du, Izhak Shafran, Karthik Narasimhan,
+     and Yuan Cao. 2022. React: Synergizing reasoning and acting in language models.
+     arXiv preprint arXiv:2210.03629 (2022).
+[29] Hanchen Ye and Deming Chen. 2025. StreamTensor: Make Tensors Stream in
+     Dataflow Accelerators for LLMs. In Proceedings of the 58th IEEE/ACM International
+     Symposium on Microarchitecture. 201–216.
+[30] Hanchen Ye, Cong Hao, Jianyi Cheng, Hyunmin Jeong, Jack Huang, Stephen
+     Neuendorffer, and Deming Chen. 2022. ScaleHLS: A new scalable high-level
+     synthesis framework on multi-level intermediate representation. In 2022 IEEE
+     Iternational Symposium on High-Performance Computer Architecture (HPCA). IEEE,
+     741–755.
+[31] Hanchen Ye, Hyegang Jun, and Deming Chen. 2024. HIDA: A Hierarchical
+     Dataflow Compiler for High-Level Synthesis. In Proceedings of the 29th ACM
+     International Conference on Architectural Support for Programming Languages and
+     Operating Systems, Volume 1. 215–230.
+[32] Jiahao Zhang, Zifan He, Nicholas Fraser, Michaela Blott, Yizhou Sun, and Ja-
+     son Cong. 2026. FlexLLM: Composable HLS Library for Flexible Hybrid LLM
+     Accelerator Design. arXiv preprint arXiv:2601.15710 (2026).
+[33] Niansong Zhang, Sunwoo Kim, Shreesha Srinath, and Zhiru Zhang. 2026. From
+     Pragmas to Partners: A Symbiotic Evolution of Agentic High-Level Synthesis.
+     arXiv preprint arXiv:2602.01401 (2026).
+[34] Yujie Zhao, Hejia Zhang, Hanxian Huang, Zhongming Yu, and Jishen Zhao. 2025.
+     MAGE: A multi-agent engine for automated rtl code generation. In 2025 62nd
+     ACM/IEEE Design Automation Conference (DAC). IEEE, 1–7.
+[35] Yang Zou, Zijian Ding, Yizhou Sun, and Jason Cong. 2026. AgRefactor: Self-
+     Evolving Agentic Workflow for HLS Compatibility and Performance. arXiv
+     preprint arXiv:2606.30949 (2026).
+
